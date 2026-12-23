@@ -1,23 +1,37 @@
-"""Classement d'une observation en scan.json (V3.0) : fonctions pures, sans navigateur.
+"""Classement d'une observation en scan.json (V3.1) : fonctions pures, sans navigateur.
 
 Phase `avant_consentement` : chaque hôte tiers contacté et chaque cookie posé donne une trouvaille, classée par
-catalogue. Les phases `apres_refus` et `pixels` sont « sans_objet » en V3.0 (V3.1 et V3.2).
+catalogue. Phase `apres_refus` : seuls les cookies reposés après « refuser, effacer, recharger » sont des trouvailles, les
+hôtes contactés sont listés pour information. `pixels` est « sans_objet » (V3.2).
 Tri : trouvailles par (type, hôte ou nom, domaine), cookies par (nom, domaine), hôtes triés : sortie déterministe.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from scanner_boutique import catalogue
+from scanner_boutique.bandeau import Bandeau
 
 REFUS = "accès refusé par la boutique"
 PROTEGEE = "boutique protégée"
 INCONNU = "tiers non identifié"
 STATUTS_REFUS = (401, 403, 429)
 
+SANS_BANDEAU = "aucun bandeau détecté depuis la localisation déclarée"
+SANS_REFUS = "refus absent du premier niveau"
+# Constats : le code est stable (rapport client, fiches), le texte est affiché.
+CONSTAT_SANS_REFUS = {"code": "refus_absent_premier_niveau", "texte": "refus absent du premier niveau (à vérifier)"}
+CONSTAT_SANS_BANDEAU_PAYS = {"code": "aucun_bandeau_pays", "texte": "aucun bandeau pour ce pays"}
+
 
 @dataclass
 class Observation:
-    """Ce que le navigateur a relevé : réponse du document, requêtes du contexte, cookies, région Shopify."""
+    """Ce que le navigateur a relevé : réponse du document, requêtes du contexte, cookies, région Shopify, bandeau.
+
+    `apres` est l'observation faite après « refuser, effacer, recharger » ; `echec_refus` dit pourquoi elle manque alors
+    qu'un refus était visible.
+    """
     statut: int | None = 200
     url_finale: str | None = None
     titre: str = ""
@@ -25,6 +39,10 @@ class Observation:
     cookies: list = field(default_factory=list)  # {"name": ..., "domain": ...} (forme de Playwright)
     region: str = ""
     shopify: bool = False
+    demande_par_shopify: bool | None = None
+    bandeau: Bandeau = field(default_factory=Bandeau)
+    apres: Observation | None = None
+    echec_refus: str = ""
 
 
 def verifier_acces(observation):
@@ -41,11 +59,18 @@ def verifier_acces(observation):
     return None
 
 
-def code_sortie(trouvailles, erreurs):
-    """2 analyse impossible ou incomplète (prime sur 1) ; 1 au moins une trouvaille « tiers » ; 0 sinon."""
+def ecart_region(pays, region):
+    """Avertissement si la région mesurée n'est pas dans le pays déclaré (SC0), ou None. Sans l'un des deux : None."""
+    if pays and region and not region.upper().startswith(pays.upper()):
+        return f"région mesurée {region}, pays déclaré {pays}"
+    return None
+
+
+def code_sortie(trouvailles, erreurs, constats=()):
+    """2 analyse impossible ou incomplète (prime sur 1) ; 1 au moins une trouvaille « tiers » ou un constat ; 0 sinon."""
     if erreurs:
         return 2
-    return 1 if any(t["categorie"] == "tiers" for t in trouvailles) else 0
+    return 1 if constats or any(t["categorie"] == "tiers" for t in trouvailles) else 0
 
 
 def _hote(url):
@@ -59,56 +84,32 @@ def _sans_www(hote):
     return hote[4:] if hote and hote.startswith("www.") else hote
 
 
-def _cadre(url, pays, date, plateforme, region, avant, erreurs, trouvailles):
-    return {
-        "url": url,
-        "pays": pays,
-        "date": date,
-        "plateforme": plateforme,
-        "region_mesuree": region,
-        "bandeau": {"statut": "sans_objet", "raison": "prévu en V3.1"},
-        "constats": [],
-        "phases": {
-            "avant_consentement": avant,
-            "apres_refus": {"statut": "sans_objet", "raison": "prévu en V3.1", "trouvailles": []},
-        },
-        "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
-        "erreurs": erreurs,
-        "code_sortie": code_sortie(trouvailles, erreurs),
-    }
-
-
-def echec_scan(url, pays, date, message):
-    """Scan d'une analyse impossible : aucune trouvaille inventée, code 2."""
-    avant = {"statut": "echec", "trouvailles": [], "hotes_contactes": [], "cookies_shopify": [],
-             "cookies_autres": []}
-    return _cadre(url, pays, date, "", "", avant, [message], [])
-
-
 def _url_sans_requete(url):
     s = urlsplit(url)
     return f"{s.scheme}://{s.netloc.lower()}{s.path}"
 
 
-def construire_scan(url, pays, date, observation):
-    message = verifier_acces(observation)
-    if message:
-        return echec_scan(url, pays, date, message)
-    boutique = {h for h in (_sans_www(_hote(url)), _sans_www(_hote(observation.url_finale or ""))) if h}
+def _domaines(url, observation):
+    return {h for h in (_sans_www(_hote(url)), _sans_www(_hote(observation.url_finale or ""))) if h}
 
-    def de_la_boutique(hote):
-        return any(hote == b or hote.endswith("." + b) for b in boutique)
 
+def _de_la_boutique(hote, boutique):
+    return any(hote == b or hote.endswith("." + b) for b in boutique)
+
+
+def _urls_par_hote(requetes):
     par_hote = {}
-    for requete in observation.requetes:
-        s = urlsplit(requete)
+    for requete in requetes:
         hote = _hote(requete)
-        if s.scheme not in ("http", "https") or not hote:
-            continue
-        par_hote.setdefault(hote, []).append(_url_sans_requete(requete))
+        if hote and urlsplit(requete).scheme in ("http", "https"):
+            par_hote.setdefault(hote, []).append(_url_sans_requete(requete))
+    return par_hote
+
+
+def _trouvailles_requetes(par_hote, boutique):
     trouvailles = []
     for hote, urls in par_hote.items():
-        if de_la_boutique(hote) or catalogue.est_hote_shopify(hote):
+        if _de_la_boutique(hote, boutique) or catalogue.est_hote_shopify(hote):
             continue
         if (nom := catalogue.cmp_pour_hote(hote)):
             traceur, categorie = nom, "cmp"
@@ -118,29 +119,127 @@ def construire_scan(url, pays, date, observation):
             traceur, categorie = catalogue.traceur_pour_hote(hote) or INCONNU, "tiers"
         trouvailles.append({"type": "requete", "hote": hote, "url": min(urls), "traceur": traceur,
                             "categorie": categorie})
-    cookies_shopify, cookies_autres, vus = [], [], set()
-    for cookie in observation.cookies:
-        nom, domaine = cookie["name"], cookie["domain"]
-        if (nom, domaine) in vus:
-            continue
-        vus.add((nom, domaine))
+    return trouvailles
+
+
+def _classer_cookies(cookies, boutique):
+    """(trouvailles, cookies propres à Shopify, autres cookies de la boutique)."""
+    trouvailles, shopify, autres = [], [], []
+    for nom, domaine in dict.fromkeys((c["name"], c["domain"]) for c in cookies):
         if catalogue.est_cookie_shopify(nom):
-            cookies_shopify.append({"nom": nom, "domaine": domaine})
-        elif (traceur := catalogue.traceur_pour_cookie(nom)):
-            trouvailles.append({"type": "cookie", "nom": nom, "domaine": domaine, "traceur": traceur,
-                                "categorie": "tiers"})
-        elif de_la_boutique(domaine.lstrip(".").lower()):
-            cookies_autres.append({"nom": nom, "domaine": domaine})
+            shopify.append({"nom": nom, "domaine": domaine})
+            continue
+        if (cmp_ := catalogue.cmp_pour_cookie(nom)):
+            traceur, categorie = cmp_, "cmp"
+        elif (connu := catalogue.traceur_pour_cookie(nom)):
+            traceur, categorie = connu, "tiers"
+        elif _de_la_boutique(domaine.lstrip(".").lower(), boutique):
+            autres.append({"nom": nom, "domaine": domaine})
+            continue
         else:
-            trouvailles.append({"type": "cookie", "nom": nom, "domaine": domaine, "traceur": INCONNU,
-                                "categorie": "tiers"})
-    trouvailles.sort(key=lambda t: (t["type"], t.get("hote") or t["nom"], t.get("domaine", "")))
-    avant = {
+            traceur, categorie = INCONNU, "tiers"
+        trouvailles.append({"type": "cookie", "nom": nom, "domaine": domaine, "traceur": traceur,
+                            "categorie": categorie})
+    return trouvailles, shopify, autres
+
+
+def _phase(trouvailles, par_hote, shopify, autres):
+    return {
         "statut": "fait",
-        "trouvailles": trouvailles,
+        "trouvailles": sorted(trouvailles, key=lambda t: (t["type"], t.get("hote") or t["nom"], t.get("domaine", ""))),
         "hotes_contactes": sorted(par_hote),
-        "cookies_shopify": sorted(cookies_shopify, key=lambda c: (c["nom"], c["domaine"])),
-        "cookies_autres": sorted(cookies_autres, key=lambda c: (c["nom"], c["domaine"])),
+        "cookies_shopify": sorted(shopify, key=lambda c: (c["nom"], c["domaine"])),
+        "cookies_autres": sorted(autres, key=lambda c: (c["nom"], c["domaine"])),
     }
-    return _cadre(url, pays, date, "shopify" if observation.shopify else "inconnue", observation.region or "",
-                  avant, [], trouvailles)
+
+
+def _phase_avant(observation, boutique):
+    par_hote = _urls_par_hote(observation.requetes)
+    trouvailles, shopify, autres = _classer_cookies(observation.cookies, boutique)
+    return _phase(_trouvailles_requetes(par_hote, boutique) + trouvailles, par_hote, shopify, autres)
+
+
+def _phase_apres(observation, boutique):
+    """Cookies reposés après l'effacement : ceux du choix, gardés par le protocole, n'en sont pas."""
+    reposes = [c for c in observation.cookies if c["name"] not in catalogue.COOKIES_DE_CHOIX]
+    trouvailles, shopify, autres = _classer_cookies(reposes, boutique)
+    return _phase(trouvailles, _urls_par_hote(observation.requetes), shopify, autres)
+
+
+def _impossible(raison):
+    return {"statut": "impossible", "raison": raison, "trouvailles": [], "hotes_contactes": []}
+
+
+def _compter(phase):
+    """Trouvailles « tiers » d'une phase : nommées par le catalogue ou à identifier. None si la phase n'a pas été faite."""
+    if phase["statut"] != "fait":
+        return None
+    tiers = [t for t in phase["trouvailles"] if t["categorie"] == "tiers"]
+    inconnus = sum(1 for t in tiers if t["traceur"] == INCONNU)
+    return {"traceurs_reconnus": len(tiers) - inconnus, "tiers_a_identifier": inconnus}
+
+
+def _bandeau(statut, demande, bandeau=None, raison=None):
+    donnees = {"statut": statut}
+    if raison is not None:
+        donnees["raison"] = raison
+    donnees["detecte"] = bandeau.detecte if bandeau else None
+    donnees["type"] = bandeau.type if bandeau else None
+    donnees["refus_premier_niveau"] = bandeau.refus_premier_niveau if bandeau else None
+    donnees["demande_par_shopify"] = demande
+    return donnees
+
+
+def _cadre(url, pays, date, plateforme, region, bandeau, constats, avant, apres, erreurs):
+    return {
+        "url": url,
+        "pays": pays,
+        "date": date,
+        "plateforme": plateforme,
+        "region_mesuree": region,
+        "bandeau": bandeau,
+        "constats": constats,
+        "phases": {"avant_consentement": avant, "apres_refus": apres},
+        "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
+        "resume": {"avant_consentement": _compter(avant), "apres_refus": _compter(apres)},
+        "erreurs": erreurs,
+        "code_sortie": code_sortie(avant["trouvailles"] + apres["trouvailles"], erreurs, constats),
+    }
+
+
+def echec_scan(url, pays, date, message):
+    """Scan d'une analyse impossible : aucune trouvaille inventée, code 2."""
+    avant = {"statut": "echec", "trouvailles": [], "hotes_contactes": [], "cookies_shopify": [],
+             "cookies_autres": []}
+    return _cadre(url, pays, date, "", "", _bandeau("impossible", None, raison=message), [], avant,
+                  _impossible(message), [message])
+
+
+def construire_scan(url, pays, date, observation):
+    message = verifier_acces(observation)
+    if message:
+        return echec_scan(url, pays, date, message)
+    boutique = _domaines(url, observation)
+    avant = _phase_avant(observation, boutique)
+    region, demande, bandeau = observation.region or "", observation.demande_par_shopify, observation.bandeau
+    constats, erreurs = [], []
+    ecart = ecart_region(pays, region)
+    if ecart:
+        erreurs.append(ecart)
+        releve, apres = _bandeau("impossible", demande, raison=ecart), _impossible(ecart)
+    else:
+        releve = _bandeau("fait", demande, bandeau)
+        if not bandeau.detecte:
+            apres = _impossible(SANS_BANDEAU)
+            if demande is False and any(t["categorie"] == "tiers" for t in avant["trouvailles"]):
+                constats.append(dict(CONSTAT_SANS_BANDEAU_PAYS))
+        elif not bandeau.refus_premier_niveau:
+            apres = _impossible(SANS_REFUS)
+            constats.append(dict(CONSTAT_SANS_REFUS))
+        elif observation.apres is None:
+            erreurs.append(observation.echec_refus)
+            apres = _impossible(observation.echec_refus)
+        else:
+            apres = _phase_apres(observation.apres, boutique)
+    return _cadre(url, pays, date, "shopify" if observation.shopify else "inconnue", region, releve, constats, avant,
+                  apres, erreurs)
