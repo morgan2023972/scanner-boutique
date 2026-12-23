@@ -15,13 +15,17 @@ navigateur = pytest.mark.navigateur
 
 TEXTE_META = (
     "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers)\n"
-    "[apres_refus] sans objet : prévu en V3.1\n"
-    "résumé : 1 tiers, 0 cmp, 0 bibliotheque_cdn, 0 cookie(s) Shopify, 0 cookie(s) autre(s), "
+    "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
+    "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+    "résumé : 1 traceur(s) reconnu(s), 0 tiers à identifier, 0 cmp, 0 bibliotheque_cdn, "
+    "0 cookie(s) Shopify, 0 cookie(s) autre(s), "
     "région mesurée aucune, code 1\n")
 TEXTE_COOKIES_SHOPIFY = (
     "[avant_consentement] cookie theme_pref (.exemple.test) : autre cookie de la boutique (non classé)\n"
-    "[apres_refus] sans objet : prévu en V3.1\n"
-    "résumé : 0 tiers, 0 cmp, 0 bibliotheque_cdn, 7 cookie(s) Shopify, 1 cookie(s) autre(s), "
+    "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
+    "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+    "résumé : 0 traceur(s) reconnu(s), 0 tiers à identifier, 0 cmp, 0 bibliotheque_cdn, "
+    "7 cookie(s) Shopify, 1 cookie(s) autre(s), "
     "région mesurée aucune, code 0\n")
 
 
@@ -67,7 +71,7 @@ def test_SF2_json_sur_la_sortie_standard_en_utf8_lf_et_texte_sans_json():
 @navigateur
 def test_SF2_accents_en_utf8_sur_la_sortie_standard():
     r = lancer("sans-tiers", *RAPIDE)
-    assert "résumé : " in r.out and "prévu en V3.1" in r.out
+    assert "résumé : " in r.out and "aucun bandeau détecté" in r.out
     assert "résumé".encode("utf-8") in r.out.encode("utf-8")
 
 
@@ -98,14 +102,18 @@ def test_rendu_texte_trouvailles_cookies_autres_et_resume():
         "[avant_consentement] requete code.jquery.com : jQuery (bibliotheque_cdn)\n"
         "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers)\n"
         "[avant_consentement] cookie theme_pref (.exemple.test) : autre cookie de la boutique (non classé)\n"
-        "[apres_refus] sans objet : prévu en V3.1\n"
-        "résumé : 2 tiers, 1 cmp, 1 bibliotheque_cdn, 1 cookie(s) Shopify, 1 cookie(s) autre(s), "
+        "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
+        "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+        "résumé : 2 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 1 bibliotheque_cdn, "
+        "1 cookie(s) Shopify, 1 cookie(s) autre(s), "
         "région mesurée FRIDF, code 1\n")
 
 
 def test_rendu_texte_sans_rien_a_signaler():
     from scanner_boutique.cli import rendre_texte
     assert rendre_texte(scan_exemple(requetes=[], cookies=[], region="")) == (
-        "[apres_refus] sans objet : prévu en V3.1\n"
-        "résumé : 0 tiers, 0 cmp, 0 bibliotheque_cdn, 0 cookie(s) Shopify, 0 cookie(s) autre(s), "
+        "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
+        "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+        "résumé : 0 traceur(s) reconnu(s), 0 tiers à identifier, 0 cmp, 0 bibliotheque_cdn, "
+        "0 cookie(s) Shopify, 0 cookie(s) autre(s), "
         "région mesurée aucune, code 0\n")

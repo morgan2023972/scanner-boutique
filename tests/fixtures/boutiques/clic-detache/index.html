@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bouton de refus sans cesse remplacé : le clic n'aboutit pas</title>
+<script async src="https://connect.facebook.net/fr_FR/fbevents.js"></script>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;background:#eee"></div>
+<script>
+// Le bouton est recréé à chaque image : l'élément trouvé est détaché avant le clic.
+(function refaire() {
+  document.getElementById("onetrust-banner-sdk").innerHTML = "<button>Tout refuser</button>";
+  requestAnimationFrame(refaire);
+})();
+</script>
+</body>
+</html>

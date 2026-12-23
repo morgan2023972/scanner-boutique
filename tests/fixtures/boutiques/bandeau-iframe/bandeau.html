@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>bandeau</title></head>
+<body>
+<div id="b"><button id="non">Je refuse</button><button>J’accepte</button></div>
+<script>
+if (localStorage.getItem("refus")) document.getElementById("b").remove();
+else document.getElementById("non").addEventListener("click", function () {
+  localStorage.setItem("refus", "1");
+  document.getElementById("b").remove();
+});
+</script>
+</body></html>

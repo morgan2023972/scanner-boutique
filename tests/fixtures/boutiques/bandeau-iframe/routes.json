@@ -1,0 +1,8 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://cmp.exemple.test/bandeau.html": {"fichier": "bandeau.html"}
+  },
+  "vides": []
+}

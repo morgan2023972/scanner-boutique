@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bandeau Cookiebot, un tiers reste contacté après refus sans reposer de cookie</title>
+<script>
+window.Shopify = {shop: "exemple.test", customerPrivacy: {
+  getRegion: function () { return "FRIDF"; }, shouldShowBanner: function () { return true; }}};
+var choix = /(^|; )CookieConsent=/.test(document.cookie);
+</script>
+<script async src="https://static.klaviyo.com/onsite/js/klaviyo.js"></script>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="CybotCookiebotDialog" style="display:none;position:fixed;top:0;left:0;right:0;background:#eee">
+  <button id="non">  REFUSER </button>
+  <button>Autoriser tous les cookies</button>
+</div>
+<script>
+var bandeau = document.getElementById("CybotCookiebotDialog");
+if (!choix) bandeau.style.display = "block";
+document.getElementById("non").addEventListener("click", function () {
+  document.cookie = "CookieConsent={necessary:true}; domain=.exemple.test; path=/";
+  bandeau.style.display = "none";
+});
+</script>
+</body>
+</html>

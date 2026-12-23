@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>CMP inconnue : son cookie de choix est effacé par le protocole, le bandeau revient</title>
+<script>
+var choix = /(^|; )choix_maison=/.test(document.cookie);
+if (!choix) document.cookie = "_fbp=fb.1.1700000000.123456789; domain=.exemple.test; path=/";
+</script>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="maison" style="position:fixed;bottom:0;left:0;right:0;background:#eee">
+  <button id="non">Tout refuser</button><button>Tout accepter</button>
+</div>
+<script>
+var bandeau = document.getElementById("maison");
+if (choix) bandeau.remove();
+else document.getElementById("non").addEventListener("click", function () {
+  document.cookie = "choix_maison=refus; domain=.exemple.test; path=/";
+  bandeau.remove();
+});
+</script>
+</body>
+</html>

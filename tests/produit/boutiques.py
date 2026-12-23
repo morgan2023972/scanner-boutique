@@ -23,8 +23,9 @@ LANCEUR = Path(__file__).with_name("lanceur.py")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript", ".css": "text/css",
          ".gif": "image/gif"}
 DATE = "2026-12-22T10:00:00"
-# Durées de test : le document a 10 s (45 s en production), l'observation dure 0,5 s (30 s en production).
-RAPIDE = ["--date", DATE, "--observation", "0.5", "--delai", "10"]
+# Durées de test : le document a 10 s (45 s en production), l'observation dure 0,5 s (30 s en production), le bandeau est
+# cherché pendant 0,5 s après elle (5 s en production).
+RAPIDE = ["--date", DATE, "--observation", "0.5", "--delai", "10", "--attente-bandeau", "0.5"]
 
 
 def sans_requete(url):

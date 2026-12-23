@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bandeau OneTrust affiché 1,5 s après le document, sans refus au premier niveau</title>
+</head>
+<body>
+<h1>Boutique</h1>
+<script>
+setTimeout(function () {
+  var b = document.createElement("div");
+  b.id = "onetrust-banner-sdk";
+  b.innerHTML = "<button>Paramétrer</button><button>Tout accepter</button>";
+  document.body.appendChild(b);
+}, 1500);
+</script>
+</body>
+</html>

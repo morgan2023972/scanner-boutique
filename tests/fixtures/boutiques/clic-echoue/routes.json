@@ -1,0 +1,9 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"}
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js"
+  ]
+}

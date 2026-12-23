@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Après le refus, le rechargement n'aboutit jamais</title>
+<script>
+document.cookie = "_fbp=fb.1.1700000000.123456789; domain=.exemple.test; path=/";
+if (/(^|; )CookieConsent=/.test(document.cookie)) {
+  document.write('<script src="https://exemple.test/bloque.js"><\/script>');
+}
+</script>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="CybotCookiebotDialog" style="position:fixed;bottom:0;left:0;right:0;background:#eee">
+  <button onclick="document.cookie = 'CookieConsent=non; domain=.exemple.test; path=/'">Refuser</button>
+</div>
+</body>
+</html>
