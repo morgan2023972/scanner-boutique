@@ -1,45 +1,78 @@
 # scanner-boutique
 
 Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** une
-boutique dans Chromium piloté par Playwright et relève ce qui part vers des tiers. La V3.0 pose le socle : accès à la
-boutique, phase **avant consentement**, sortie texte et JSON, écriture dans un dossier de rapport commun avec
-l'analyseur. Le bandeau et le refus arrivent en V3.1, l'inventaire des pixels Shopify en V3.2.
+boutique dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
+**bandeau**, puis phase **après refus**. Sortie texte et JSON, écriture dans un dossier de rapport commun avec
+l'analyseur, enregistrement et rejeu hors ligne d'une visite. Le bandeau natif de Shopify arrive en V3.1b, l'inventaire
+des pixels Shopify en V3.2.
 
 ## Utilisation
 
 ```
 scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation S]
-                       [--rapport DOSSIER --client C --boutique B]
+                       [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
+                       [--enregistrer FICHIER.har | --rejouer FICHIER.har]
 ```
 
 Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; installé : `pip install .` puis
 `scanner-boutique <url> ...` (Chromium : `python -m playwright install chromium`).
 
-- Une seule navigation, sans nouvelle tentative ni contournement : pas de faux agent utilisateur, pas de captcha.
+- Une seule visite, sans nouvelle tentative ni contournement : pas de faux agent utilisateur, pas de captcha. Un seul
+  rechargement, et seulement si un bouton de refus a été cliqué.
 - On attend `domcontentloaded`, jamais `load` (qui peut ne jamais arriver : flux ouverts). `--delai` (45 s par défaut)
   borne l'attente du document ; `--observation` (30 s par défaut) fixe l'observation qui suit. Les tests les réduisent.
 - Les requêtes et les cookies sont captés au niveau du **contexte** du navigateur : iframes et bacs à sable des pixels
   Shopify compris. Un traceur est aussi nommé **par son nom de cookie**, même sans requête vers l'éditeur.
 - Un hôte est « de la boutique » s'il est l'hôte saisi (sans `www.`), l'hôte final, ou l'un de leurs sous-domaines.
 - `--pays` est enregistré tel quel (vide par défaut). `region_mesuree` est `Shopify.customerPrivacy.getRegion()`, vide si absent.
+  Si la région mesurée n'est pas dans le pays déclaré (`MQ` pour `FR`), aucun clic n'a lieu et le code est 2 : le bandeau
+  vu d'ailleurs ne dit rien. Avec `--pays FR`, le navigateur est en français (`fr-FR`), car une CMP choisit ses libellés
+  d'après lui ; sinon il garde sa langue par défaut.
 - Sortie texte par défaut (une ligne par trouvaille, les autres cookies de la boutique, puis un résumé) ; `--json` écrit
   `scan.json` sur la sortie standard. UTF-8, fins de ligne LF. La seule date est le champ `date` (`--date` pour les tests).
+
+### Le bandeau
+
+Le bandeau est cherché après l'observation, puis pendant `--attente-bandeau` (5 s par défaut), dans tous les cadres et les
+racines fantômes ouvertes. C'est soit un conteneur de CMP connu (id exact) dont un contenu est visible, soit un bouton
+visible dont le texte **entier** est un libellé de refus ou d'acceptation des listes fermées de `catalogue.py` (casse,
+espaces et flèche finale ignorés) : le `type` est alors `inconnu`. Le mot « banner » ou « cookie » ne suffit jamais. Un
+refus présent mais caché ne compte pas comme un refus au premier niveau.
+
+### Après le refus : refuser, effacer, recharger
+
+Si un refus est visible : clic, effacement de tous les cookies sauf ceux du choix (`_shopify_cmp`, `_tracking_consent`,
+`OptanonConsent`, `OptanonAlertBoxClosed`, `CookieConsent`, `_pandectes_gdpr`), retour sur la même page, nouvelle
+observation de même durée. Un cookie de traceur **reposé** est une trouvaille de la phase `apres_refus` (code 1). Les hôtes
+encore contactés sont listés pour information, sans code 1. Si le bandeau revient avec son refus, la boutique a oublié
+le choix (cookie d'une CMP inconnue, effacé avec le reste) : la phase est `impossible`, code 2, jamais une accusation.
+
+### Enregistrer et rejouer
+
+`--enregistrer visite.har` écrit la visite complète (avant, clic, rechargement), sans jamais écraser un fichier.
+`--rejouer visite.har` la rejoue **hors ligne**, sans adresse à donner (elle est dans le fichier) : chaque requête reçoit la
+réponse enregistrée, une requête absente du fichier est abandonnée, et Chromium est lancé sans résolution de nom ni
+proxy. Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`). Donner au rejeu le même `--pays` qu'à
+l'enregistrement. Les dates d'expiration des cookies sont décalées, pour qu'une vieille visite se rejoue comme au
+premier jour. Fichier absent, illisible ou qui n'est pas un HAR : code 2, sans navigateur. **Un HAR contient les cookies et
+le contenu de la visite : le garder dans un endroit privé.**
 
 ### Codes de sortie
 
 | Code | Sens |
 |---|---|
 | 0 | rien à signaler |
-| 1 | au moins une trouvaille de catégorie `tiers` |
-| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`), rapport inutilisable |
+| 1 | au moins une trouvaille de catégorie `tiers`, dans l'une des deux phases, ou un constat |
+| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`), rapport ou HAR inutilisable, région mesurée hors du pays déclaré, clic de refus ou rechargement en échec, choix non conservé. Dans les quatre derniers cas, les trouvailles d'avant consentement restent affichées |
 
-### scan.json (V3.0)
+### scan.json (V3.1)
 
 ```json
 {
   "url": "https://exemple.fr/", "pays": "FR", "date": "2026-12-22T10:00:00", "plateforme": "shopify",
   "region_mesuree": "FRIDF",
-  "bandeau": {"statut": "sans_objet", "raison": "prévu en V3.1"},
+  "bandeau": {"statut": "fait", "detecte": true, "type": "onetrust", "refus_premier_niveau": true,
+              "demande_par_shopify": true},
   "constats": [],
   "phases": {
     "avant_consentement": {
@@ -53,9 +86,20 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
       "cookies_shopify": [{"nom": "cart", "domaine": ".exemple.fr"}],
       "cookies_autres": [{"nom": "theme_pref", "domaine": ".exemple.fr"}]
     },
-    "apres_refus": {"statut": "sans_objet", "raison": "prévu en V3.1", "trouvailles": []}
+    "apres_refus": {
+      "statut": "fait",
+      "trouvailles": [
+        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.fr", "traceur": "Meta Pixel", "categorie": "tiers"}
+      ],
+      "hotes_contactes": ["cdn.shopify.com", "connect.facebook.net", "exemple.fr"],
+      "cookies_shopify": [], "cookies_autres": []
+    }
   },
   "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
+  "resume": {
+    "avant_consentement": {"traceurs_reconnus": 2, "tiers_a_identifier": 0},
+    "apres_refus": {"traceurs_reconnus": 1, "tiers_a_identifier": 0}
+  },
   "erreurs": [],
   "code_sortie": 1
 }
@@ -67,6 +111,14 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
   domaine) ; `hotes_contactes` triés. Les cookies propres à Shopify vont dans `cookies_shopify`, sans code 1 ; un cookie
   inconnu sur le domaine de la boutique va dans `cookies_autres` (affiché en sortie texte, sans code 1) ; un cookie
   inconnu sur un domaine tiers est un `tiers` « tiers non identifié ».
+- `bandeau.type` : `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
+  `Shopify.customerPrivacy.shouldShowBanner()`, `null` si elle n'est pas disponible.
+- `constats` : `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
+  demande pas de bandeau, aucun n'est affiché, et des tiers se chargent), chacun `{"code": ..., "texte": ...}`.
+- `resume` compte les trouvailles `tiers` : `traceurs_reconnus` (nommés par le catalogue) et `tiers_a_identifier`. Une phase
+  non mesurée vaut `null`, jamais 0. Un cookie de choix est une trouvaille `cmp` ; le résumé texte compte des CMP distinctes.
+- `apres_refus` et `bandeau` valent `{"statut": "impossible", "raison": ...}` quand ils n'ont pas pu être mesurés (aucun bandeau, pas de
+  refus visible, région, échec).
 - Analyse impossible : `avant_consentement.statut` vaut `echec`, aucune trouvaille n'est inventée, `erreurs` porte le
   message, `plateforme` et `region_mesuree` sont vides, code 2. Sans `--json`, le message va seulement sur la sortie
   d'erreur (`erreur : <message>`).
@@ -90,7 +142,8 @@ Aucun test n'accède au réseau. Chaque boutique de `tests/fixtures/boutiques/<n
 `tests/produit/boutiques.py` intercepte `context.route("**/*")` (pages, iframes, bacs à sable `web-pixel-sandbox`). Une
 requête hors `routes.json` est abandonnée, notée, et fait échouer `lancer()`. Playwright n'intercepte pas la requête qui
 suit un 3xx servi par une route : une boutique factice redirige donc côté client (`/password`), le Routeur refuse tout
-3xx et note toute requête née d'une redirection. Les tests qui ouvrent Chromium portent le marqueur `navigateur`.
+3xx et note toute requête née d'une redirection. Les redirections sont donc éprouvées par des HAR écrits à la main
+(`tests/produit/hars.py`), rejoués sous la garde de la boutique vide `rejeu-garde`. Les tests qui ouvrent Chromium portent le marqueur `navigateur`.
 
 ## Sources du catalogue
 
@@ -108,11 +161,16 @@ Le catalogue est dans `src/scanner_boutique/catalogue.py`.
 | Microsoft Clarity | https://learn.microsoft.com/en-us/clarity/setup-and-installation/cookie-list | 2026-10-16 | cookies `_clck`, `_clsk` |
 | Contentsquare | https://docs.contentsquare.com/en/web/cookies ; https://docs.contentsquare.com/en/web/content-security-policy | 2026-11-06 ; 2026-12-06 | cookie `_cs_c` ; `*.contentsquare.net`, `*.contentsquare.com` |
 | Klaviyo | https://help.klaviyo.com/hc/en-us/articles/360034666712 ; https://developers.klaviyo.com/.well-known/skills/klaviyo-vercel-shop/references/csp.md | 2026-10-26 (cookies) | cookie `__kla_id` ; `static.klaviyo.com`, `a.klaviyo.com` |
-| OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn | aucune | `cdn.cookielaw.org`, `*onetrust.com` |
-| Cookiebot | https://support.cookiebot.com/hc/en-us/articles/360018907220-What-is-Content-Security-Protocol | non lue | `consent.cookiebot.com`, `consentcdn.cookiebot.com` |
+| OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn ; https://my.onetrust.com/articles/en_US/Knowledge/UUID-2dc719a8-4be5-8d16-1dc8-c7b4147b88e0 ; https://developer.onetrust.com/onetrust/docs/common-custom-css | aucune ; aucune ; 2025-12-15 | `cdn.cookielaw.org`, `*onetrust.com` ; cookies `OptanonConsent`, `OptanonAlertBoxClosed` ; bandeau `onetrust-banner-sdk` |
+| Cookiebot | https://support.cookiebot.com/hc/en-us/articles/360018907220-What-is-Content-Security-Protocol ; https://support.cookiebot.com/hc/en-us/articles/360003782654-Logging-and-demonstration-of-user-consents ; https://support.cookiebot.com/hc/en-us/articles/360003922714-Overriding-styles-for-the-cookie-banner-with-an-external-stylesheet | non lue ; 2023-03-08 ; 2025-03-14 | `consent.cookiebot.com`, `consentcdn.cookiebot.com` ; cookie `CookieConsent` ; bandeau `CybotCookiebotDialog` |
+| Pandectes | https://help.pandectes.io/en/article/logging-and-demonstration-of-user-consents-1s3wdys/ ; https://help.pandectes.io/en/article/custom-styling-with-css-legacy-banner-1qt8dtl/ | 15/10/2025 ; 05/10/2026 | cookie `_pandectes_gdpr` ; bandeau `pandectes-banner` (« Legacy Banner ») |
 | Didomi | https://developers.didomi.io/cmp/web-sdk/getting-started | aucune | `sdk.privacy-center.org`, `api.privacy-center.org` |
 | Usercentrics | https://support.usercentrics.com/hc/en-us/articles/17328859437852-Which-Usercentrics-domains-do-I-need-to-define-if-I-use-Content-Security-Policy-CSP | 2026-08-11 | `app.usercentrics.eu`, `*.usercentrics.eu` |
 | iubenda | https://www.iubenda.com/en/help/12260 | 2026-11-30 | `cdn.iubenda.com`, `*.iubenda.com` |
+
+Les pages des cookies de choix et des bandeaux (OneTrust, Cookiebot, Pandectes) ont été lues le 23/12/2026 par un outil de
+lecture web et non par `scripts/lire_page.py`, ces hôtes n'étant pas joignables depuis l'environnement de codage : à relire
+avec `lire_page.py`. `shouldShowBanner()` et `getRegion()` : https://shopify.dev/docs/api/customer-privacy.
 
 Cookies propres à Shopify : https://www.shopify.com/legal/cookies (« Last updated: December 14, 2026 ») confirme `cart`,
 `cart_currency`, `localization` et les familles `_shopify_*` et `_shop_app_*`. `_tracking_consent` vient du critère SB5 ;
@@ -322,10 +380,21 @@ Aucun test ne touche le réseau.
 - `--jq` n'est pas exécuté par les faux `gh` des tests : les filtres jq des workflows ne sont vérifiés qu'en réel.
 - `scripts/lire_page.py` ne lit pas les pages derrière une connexion, et un 401/403 reste un échec.
 - Les scénarios comparent le JSON à l'identique : un produit dont la sortie n'est pas déterministe échoue.
-- **Scanner de boutique V3.0** : Playwright est la seule dépendance d'exécution, une exception à la règle
+- **Scanner de boutique** : Playwright est la seule dépendance d'exécution, une exception à la règle
   « bibliothèque standard uniquement » (le test `test_U1` du kit exige exactement cette dépendance). La commande des
-  scénarios cachés vise encore le témoin `exemple` ; elle change en V3.1 (HAR). Le bandeau et le refus sont prévus en V3.1, l'inventaire
-  des pixels en V3.2 (`sans_objet` dans `scan.json`).
+  scénarios cachés vise encore le témoin `exemple` ; elle change en V3.1b (HAR). L'inventaire des pixels est prévu en V3.2
+  (`sans_objet` dans `scan.json`).
+- **Bandeau** : un bandeau dont ni l'id ni aucun libellé de bouton n'est dans les listes n'est pas vu ; à l'inverse, un bouton
+  « Accepter » sans rapport avec les cookies (conditions, âge) peut passer pour un bandeau `inconnu`, d'où « à vérifier ».
+  Un bouton fait d'un simple `div` et une racine fantôme fermée ne sont pas vus. Le bandeau natif de Shopify, celui de
+  Didomi (sa documentation donne l'id de tout son module, pas du bandeau) et la nouvelle version de Pandectes
+  (`pandectes-cmp`) sortent `inconnu`. Un refus au second niveau (« Je choisis », puis « Refuser ») n'est pas tenté.
+- **Après refus** : pas de phase « accepter ». Seuls les cookies sont effacés, pas le stockage local : un traceur qui y garde
+  son identifiant peut reposer son cookie, ce qui reste un cookie reposé. Une CMP hors liste qui garde son choix dans un
+  cookie donne `impossible`. `_shopify_cmp` et `_tracking_consent` viennent du critère SD : la page Shopify lue ne les cite pas.
+- **Rejeu d'un HAR** : une adresse qui contient une valeur tirée au hasard ou l'heure n'est pas dans le fichier, donc abandonnée ;
+  un cookie posé par une réponse de redirection n'est pas reposé ; le rejeu peut donc voir un peu moins que la visite
+  en direct, mais toujours la même chose. L'heure des scripts est celle du rejeu.
 - **Reportés faute de source officielle lisible** : les cookies `FPID` et `FPLC` (la page Google « tag gateway » ne les
   cite pas ; seuls des blogs tiers les décrivent), les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
   les donne), `analytics.google.com` et les hôtes de Microsoft Clarity (non cités par les pages lues). Un tel hôte reste
@@ -336,7 +405,7 @@ Aucun test ne touche le réseau.
 - Les bibliothèques sur CDN public (`bibliotheque_cdn`) sont listées pour information : l'adresse IP du visiteur part
   quand même vers ces hôtes. Chromium tourne sans en-tête, avec son agent utilisateur d'origine : une boutique qui le
   refuse donne le code 2, sans contournement. Les WebSocket et les service workers ne sont pas observés (bloqués).
-- Une seule page est visitée : ce qui ne part qu'après un clic, une autre page ou plus de 30 s n'est pas vu. L'observation
+- Une seule page est visitée : ce qui ne part qu'après un autre clic que le refus, une autre page ou plus de 30 s n'est pas vu. L'observation
   de 30 s vient de listes d'hôtes stables entre 30 et 60 s sur 7 boutiques mesurées les 19 et 22/12.
 - Playwright n'intercepte pas la requête qui suit un 3xx servi par une route : les boutiques factices ne simulent pas de
   redirection serveur (celle de `/password` est faite côté client) ; la détection de `/password` lit l'URL finale après

@@ -1,0 +1,184 @@
+"""Visites enregistrées (HAR) : enregistrement complété, lecture, rejeu hors ligne.
+
+`route_from_har` de Playwright n'est pas utilisé : une redirection de la page de départ y bloque la navigation, une réponse
+qui pose plusieurs cookies n'en pose qu'un, et la deuxième visite d'une même URL y reçoit la réponse de la première.
+Ici, la n-ième demande d'une URL reçoit sa n-ième réponse, avant puis après le rechargement ; une requête absente du
+HAR, ou restée sans réponse à l'enregistrement, est abandonnée. Rien ne part sur le réseau (voir ARGUMENTS_HORS_LIGNE).
+"""
+import base64
+import json
+from datetime import datetime, timezone
+from email.utils import format_datetime, parsedate_to_datetime
+from html import escape
+from pathlib import Path
+from urllib.parse import urldefrag, urljoin
+
+CLE = "_scanner_boutique"  # bloc ajouté au HAR : URL saisie et instant du rechargement
+# Filet sous l'interception : ni résolution de nom, ni proxy (redirections du navigateur, WebSocket).
+ARGUMENTS_HORS_LIGNE = ["--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-server"]
+REDIRECTIONS = (301, 302, 303, 307, 308)
+SAUTS_MAX = 20
+# En-têtes qui décrivent le transport d'origine : le HAR contient le corps déjà décodé.
+ENTETES_DE_TRANSPORT = ("content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive")
+
+
+class ErreurHar(Exception):
+    """HAR inutilisable (à lire ou à écrire) : code 2, aucun navigateur lancé."""
+
+
+# ---------- enregistrement ----------
+
+def verifier_destination(chemin):
+    chemin = Path(chemin)
+    if chemin.suffix.lower() != ".har":
+        raise ErreurHar(f"enregistrement impossible : {chemin} doit finir par .har")
+    if chemin.exists():
+        raise ErreurHar(f"enregistrement impossible : {chemin} existe déjà (il n'est jamais écrasé)")
+    if not chemin.parent.is_dir():
+        raise ErreurHar(f"enregistrement impossible : le dossier {chemin.parent} n'existe pas")
+
+
+def completer(chemin, url, rechargement):
+    """Ajoute au HAR écrit par Playwright l'URL saisie et l'instant du rechargement (datetime UTC, ou None)."""
+    chemin = Path(chemin)
+    try:
+        har = json.loads(chemin.read_bytes().decode("utf-8"))
+        har["log"][CLE] = {"url": url, "rechargement": rechargement.isoformat() if rechargement else None}
+        chemin.write_bytes((json.dumps(har, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ErreurHar(f"enregistrement impossible : {e}") from None
+
+
+# ---------- lecture ----------
+
+def _instant(texte):
+    instant = datetime.fromisoformat(texte.replace("Z", "+00:00"))
+    return instant if instant.tzinfo else instant.replace(tzinfo=timezone.utc)
+
+
+def _sans_fragment(url):
+    return urldefrag(url).url
+
+
+def _reponse(entree):
+    reponse = entree["response"]
+    entetes = [(e["name"].lower(), e["value"]) for e in reponse["headers"]]
+    contenu = reponse.get("content") or {}
+    corps = contenu.get("text") or ""
+    corps = base64.b64decode(corps) if contenu.get("encoding") == "base64" else corps.encode("utf-8")
+    lieu = reponse.get("redirectURL") or next((v for n, v in entetes if n == "location"), "")
+    url = entree["request"]["url"]
+    return {"url": url, "statut": int(reponse["status"]), "entetes": entetes, "corps": corps,
+            "vers": _sans_fragment(urljoin(url, lieu)) if lieu else "", "instant": _instant(entree["startedDateTime"])}
+
+
+def lire(chemin):
+    """Lit et valide un HAR. Retourne un Rejeu, ou lève ErreurHar."""
+    try:
+        log = json.loads(Path(chemin).read_bytes().decode("utf-8-sig"))["log"]
+        entrees = [((e["request"]["method"].upper(), _sans_fragment(e["request"]["url"])), _reponse(e))
+                   for e in log["entries"]]
+        infos = log.get(CLE) or {}
+        url = infos.get("url") or (entrees[0][1]["url"] if entrees else "")
+        rechargement = _instant(infos["rechargement"]) if infos.get("rechargement") else None
+    except OSError as e:
+        raise ErreurHar(f"HAR illisible : {chemin} ({e.strerror or e})") from None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ErreurHar(f"HAR invalide : {chemin} n'est pas une visite enregistrée") from None
+    if not entrees or not isinstance(url, str):
+        raise ErreurHar(f"HAR invalide : {chemin} ne contient aucune requête")
+    return Rejeu(url, entrees, rechargement)
+
+
+# ---------- rejeu ----------
+
+def decaler_expiration(set_cookie, instant, maintenant):
+    """Décale `Expires` de l'écart entre l'enregistrement et le rejeu : un cookie de 30 minutes en garde 30."""
+    morceaux = set_cookie.split(";")
+    for i, morceau in enumerate(morceaux[1:], 1):
+        nom, _, valeur = morceau.partition("=")
+        if nom.strip().lower() == "expires":
+            try:
+                date = parsedate_to_datetime(valeur.strip().replace("-", " "))
+                if date.tzinfo is None:
+                    date = date.replace(tzinfo=timezone.utc)
+                date = (date + (maintenant - instant)).astimezone(timezone.utc)
+                morceaux[i] = " Expires=" + format_datetime(date, usegmt=True)
+            except (ValueError, TypeError, IndexError, OverflowError):
+                pass  # date illisible : laissée telle quelle, le navigateur en juge
+    return ";".join(morceaux)
+
+
+class Rejeu:
+    def __init__(self, url, entrees, rechargement=None):
+        self.url = url
+        self._phases = [{}, {}]
+        for cle, reponse in entrees:
+            apres = rechargement is not None and reponse["instant"] >= rechargement
+            self._phases[1 if apres else 0].setdefault(cle, []).append(reponse)
+        self._phase = 0
+        self._rangs = {}
+        self.sauts = []  # URL traversées par les redirections, que le navigateur ne demande pas lui-même
+
+    def recharger(self):
+        """À appeler avant le rechargement : les réponses viennent désormais de la deuxième partie de la visite."""
+        self._phase = 1
+
+    def _suivante(self, methode, url):
+        cle = (methode, _sans_fragment(url))
+        for phase in (self._phase, 1 - self._phase):
+            reponses = self._phases[phase].get(cle)
+            if reponses:
+                rang = self._rangs.get((phase, cle), 0)
+                self._rangs[phase, cle] = rang + 1
+                return self._sans_304(cle, reponses[min(rang, len(reponses) - 1)])
+        return None
+
+    def _sans_304(self, cle, reponse):
+        """« Non modifié » renvoie au cache, absent du rejeu : on sert la réponse complète connue de cette URL."""
+        if reponse["statut"] != 304:
+            return reponse
+        toutes = self._phases[0].get(cle, []) + self._phases[1].get(cle, [])
+        return next((r for r in toutes if r["statut"] == 200), {**reponse, "statut": 200})
+
+    def arrivee(self, url):
+        """Adresse finale de la page de départ, redirections suivies dans le HAR (les sauts sont notés)."""
+        for _ in range(SAUTS_MAX):
+            reponse = self._suivante("GET", url)
+            if reponse is None or reponse["statut"] not in REDIRECTIONS or not reponse["vers"]:
+                self._rangs.pop((self._phase, ("GET", _sans_fragment(url))), None)  # la page elle-même reste à servir
+                return url
+            self.sauts.append(url)
+            url = reponse["vers"]
+        return url
+
+    def servir(self, route):
+        """Gestionnaire de `context.route` : répond depuis le HAR, sinon abandonne la requête."""
+        requete = route.request
+        methode, url = requete.method.upper(), requete.url
+        reponse = self._suivante(methode, url)
+        for _ in range(SAUTS_MAX):
+            if reponse is None or reponse["statut"] <= 0:
+                return route.abort("failed")
+            if reponse["statut"] not in REDIRECTIONS or not reponse["vers"]:
+                return route.fulfill(status=reponse["statut"], headers=self._entetes(reponse), body=reponse["corps"])
+            if requete.is_navigation_request():
+                # Le cadre doit prendre l'origine d'arrivée : la page servie y va d'elle-même, requête interceptée.
+                vers = json.dumps(reponse["vers"]).replace("<", "\\u003c")
+                return route.fulfill(status=200, headers={"content-type": "text/html; charset=utf-8"},
+                                     body=f"<!doctype html><title>{escape(url)}</title><script>location.replace({vers})</script>")
+            self.sauts.append(reponse["vers"])
+            methode = methode if reponse["statut"] in (307, 308) else "GET"
+            reponse = self._suivante(methode, reponse["vers"])
+        return route.abort("failed")
+
+    def _entetes(self, reponse):
+        entetes, cookies, maintenant = {}, [], datetime.now(timezone.utc)
+        for nom, valeur in reponse["entetes"]:
+            if nom == "set-cookie":
+                cookies += [decaler_expiration(c, reponse["instant"], maintenant) for c in valeur.split("\n")]
+            elif nom not in ENTETES_DE_TRANSPORT and not nom.startswith(":"):
+                entetes[nom] = f"{entetes[nom]}, {valeur}" if nom in entetes else valeur
+        if cookies:
+            entetes["set-cookie"] = "\n".join(cookies)  # Playwright pose un cookie par ligne
+        return entetes

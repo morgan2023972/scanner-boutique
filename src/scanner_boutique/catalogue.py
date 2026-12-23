@@ -1,9 +1,11 @@
-"""Catalogues : hôtes et cookies de traceurs, hôtes et cookies de Shopify, CDN publics, CMP, marqueurs anti-robot.
+"""Catalogues : hôtes et cookies de traceurs, hôtes et cookies de Shopify, CDN publics, CMP (hôtes, cookies de choix,
+bandeaux), libellés des boutons de refus et d'acceptation, marqueurs anti-robot.
 
 Une clé d'hôte est un suffixe de domaine, en minuscules : `facebook.com` couvre `www.facebook.com`, jamais
 `notfacebook.com` ni `facebook.com.evil.example`. Les sources de chaque traceur et de chaque CMP sont dans le
 tableau « Sources du catalogue » du README ; ce qui n'a pas de source lue y est dit (limites connues).
 """
+import unicodedata
 
 # hôte (suffixe) -> traceur
 TRACEURS_HOTES = {
@@ -67,6 +69,40 @@ CMP = {
     "iubenda.com": "iubenda",
 }
 
+# Cookie où une CMP mémorise le choix du visiteur (nom exact) -> nom de la CMP.
+CMP_COOKIES = {
+    "OptanonConsent": "OneTrust",
+    "OptanonAlertBoxClosed": "OneTrust",
+    "CookieConsent": "Cookiebot",
+    "_pandectes_gdpr": "Pandectes",
+}
+
+# Cookies de choix gardés par le protocole « refuser, effacer, recharger » : tous les autres sont effacés.
+COOKIES_DE_CHOIX = frozenset({"_shopify_cmp", "_tracking_consent", *CMP_COOKIES})
+
+# id du conteneur du bandeau -> type écrit dans scan.json.
+BANDEAUX = {
+    "onetrust-banner-sdk": "onetrust",
+    "pandectes-banner": "pandectes",
+    "CybotCookiebotDialog": "cookiebot",
+}
+
+# Libellés comparés au texte ENTIER d'un bouton, une fois normalisé (normaliser_libelle).
+LIBELLES_REFUS = frozenset({
+    "refuser", "tout refuser", "refuser tout", "je refuse", "refuser les cookies", "refuser tous les cookies",
+    "refuser et continuer", "continuer sans accepter", "rejeter", "tout rejeter", "rejeter tout",
+    "cookies nécessaires uniquement", "uniquement les cookies nécessaires",
+    "reject", "reject all", "reject cookies", "reject all cookies", "decline", "decline all", "decline cookies",
+    "deny", "deny all", "refuse", "refuse all", "continue without accepting",
+    "necessary cookies only", "only necessary cookies", "use necessary cookies only",
+})
+LIBELLES_ACCEPTATION = frozenset({
+    "accepter", "tout accepter", "accepter tout", "j'accepte", "accepter les cookies", "accepter tous les cookies",
+    "accepter et fermer", "accepter et continuer", "tout autoriser", "autoriser tous les cookies",
+    "accept", "accept all", "accept cookies", "accept all cookies", "i accept",
+    "allow all", "allow cookies", "allow all cookies",
+})
+
 # Un titre de page qui contient l'un de ces textes (casse ignorée) est une page de défi anti-robot.
 MARQUEURS_ANTIROBOT = ("just a moment", "attention required", "access denied", "verify you are human", "captcha")
 
@@ -85,6 +121,29 @@ def traceur_pour_hote(hote):
 
 def cmp_pour_hote(hote):
     return _par_suffixe(hote, CMP)
+
+
+def cmp_pour_cookie(nom):
+    return CMP_COOKIES.get(nom)
+
+
+def normaliser_libelle(texte):
+    """Casse, espaces, apostrophe typographique et signes en bout de texte (flèche, croix) ne comptent pas."""
+    texte = " ".join(unicodedata.normalize("NFC", texte).replace("\u2019", "'").lower().split())
+    debut, fin = 0, len(texte)
+    while debut < fin and not texte[debut].isalnum():
+        debut += 1
+    while fin > debut and not texte[fin - 1].isalnum():
+        fin -= 1
+    return texte[debut:fin]
+
+
+def est_libelle_refus(texte):
+    return normaliser_libelle(texte) in LIBELLES_REFUS
+
+
+def est_libelle_acceptation(texte):
+    return normaliser_libelle(texte) in LIBELLES_ACCEPTATION
 
 
 def cdn_pour_hote(hote):
