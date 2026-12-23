@@ -14,8 +14,10 @@ dependances_dev = ["pytest", "pytest-xdist", "pypdf==7.3.1", "playwright"]
 installations = ["python -m playwright install --with-deps chromium"]
 
 [scenarios]
-actif = false
-raison = "le kit n'a pas de dépôt de scénarios cachés ; scripts/scenarios.py est éprouvé par tests/usine avec un faux dépôt"
+actif = true
+depot = "morgan2023972/scanner-boutique-scenarios-caches"
+commande = ["python", "-m", "exemple", "{entree}", "--json"]
+installation = "pip install ."
 
 [recette]
 prefixe = "tests: ajouter "
