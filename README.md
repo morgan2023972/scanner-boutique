@@ -1,12 +1,133 @@
-# factory-kit
+# scanner-boutique
 
-Kit de démarrage de la méthode « dark factory » : une usine logicielle où un agent transforme une issue en pull
-request fusionnée seule, sous des garde-fous que l'agent ne peut pas modifier. Le kit est tiré de l'analyseur
-statique de thème Shopify (`morgan2023972/analyseur-statique-theme-shopify`), où la méthode a atteint le niveau 5 ;
-il n'en reprend que la partie générique, paramétrée par un seul fichier, `factory.toml`.
+Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** une
+boutique dans Chromium piloté par Playwright et relève ce qui part vers des tiers. La V3.0 pose le socle : accès à la
+boutique, phase **avant consentement**, sortie texte et JSON, écriture dans un dossier de rapport commun avec
+l'analyseur. Le bandeau et le refus arrivent en V3.1, l'inventaire des pixels Shopify en V3.2.
 
-Ce dépôt est un **modèle GitHub** et un **produit valide** : il contient un produit témoin minimal (`exemple`) sur
-lequel tourne son propre noyau d'usine.
+## Utilisation
+
+```
+scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation S]
+                       [--rapport DOSSIER --client C --boutique B]
+```
+
+Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; installé : `pip install .` puis
+`scanner-boutique <url> ...` (Chromium : `python -m playwright install chromium`).
+
+- Une seule navigation, sans nouvelle tentative ni contournement : pas de faux agent utilisateur, pas de captcha.
+- On attend `domcontentloaded`, jamais `load` (qui peut ne jamais arriver : flux ouverts). `--delai` (45 s par défaut)
+  borne l'attente du document ; `--observation` (30 s par défaut) fixe l'observation qui suit. Les tests les réduisent.
+- Les requêtes et les cookies sont captés au niveau du **contexte** du navigateur : iframes et bacs à sable des pixels
+  Shopify compris. Un traceur est aussi nommé **par son nom de cookie**, même sans requête vers l'éditeur.
+- Un hôte est « de la boutique » s'il est l'hôte saisi (sans `www.`), l'hôte final, ou l'un de leurs sous-domaines.
+- `--pays` est enregistré tel quel (vide par défaut). `region_mesuree` est `Shopify.customerPrivacy.getRegion()`, vide si absent.
+- Sortie texte par défaut (une ligne par trouvaille, les autres cookies de la boutique, puis un résumé) ; `--json` écrit
+  `scan.json` sur la sortie standard. UTF-8, fins de ligne LF. La seule date est le champ `date` (`--date` pour les tests).
+
+### Codes de sortie
+
+| Code | Sens |
+|---|---|
+| 0 | rien à signaler |
+| 1 | au moins une trouvaille de catégorie `tiers` |
+| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`), rapport inutilisable |
+
+### scan.json (V3.0)
+
+```json
+{
+  "url": "https://exemple.fr/", "pays": "FR", "date": "2026-12-22T10:00:00", "plateforme": "shopify",
+  "region_mesuree": "FRIDF",
+  "bandeau": {"statut": "sans_objet", "raison": "prévu en V3.1"},
+  "constats": [],
+  "phases": {
+    "avant_consentement": {
+      "statut": "fait",
+      "trouvailles": [
+        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.fr", "traceur": "Meta Pixel", "categorie": "tiers"},
+        {"type": "requete", "hote": "connect.facebook.net", "url": "https://connect.facebook.net/fr_FR/fbevents.js",
+         "traceur": "Meta Pixel", "categorie": "tiers"}
+      ],
+      "hotes_contactes": ["cdn.shopify.com", "connect.facebook.net", "exemple.fr"],
+      "cookies_shopify": [{"nom": "cart", "domaine": ".exemple.fr"}],
+      "cookies_autres": [{"nom": "theme_pref", "domaine": ".exemple.fr"}]
+    },
+    "apres_refus": {"statut": "sans_objet", "raison": "prévu en V3.1", "trouvailles": []}
+  },
+  "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
+  "erreurs": [],
+  "code_sortie": 1
+}
+```
+
+- `categorie` : `tiers` (code 1), `cmp` (gestionnaire de consentement connu) ou `bibliotheque_cdn` (bibliothèque sur un
+  CDN public : listée pour information). Un hôte absent du catalogue est un `tiers` nommé « tiers non identifié ».
+- Une trouvaille par hôte (`url` : la plus petite URL de cet hôte, sans chaîne de requête). Tri par (type, hôte ou nom,
+  domaine) ; `hotes_contactes` triés. Les cookies propres à Shopify vont dans `cookies_shopify`, sans code 1 ; un cookie
+  inconnu sur le domaine de la boutique va dans `cookies_autres` (affiché en sortie texte, sans code 1) ; un cookie
+  inconnu sur un domaine tiers est un `tiers` « tiers non identifié ».
+- Analyse impossible : `avant_consentement.statut` vaut `echec`, aucune trouvaille n'est inventée, `erreurs` porte le
+  message, `plateforme` et `region_mesuree` sont vides, code 2. Sans `--json`, le message va seulement sur la sortie
+  d'erreur (`erreur : <message>`).
+
+### Rapport partagé avec l'analyseur (`--rapport`)
+
+`--rapport <dossier> --client X --boutique Y` écrit `scan.json` et ajoute une source `dynamique` à `rapport.json`
+(format `rapport-v1`, règles de `tests/fixtures/contrat-rapport-v1/CONTRAT.md`, copie à l'identique des fixtures de
+l'analyseur, empreintes SHA-256 vérifiées par les tests).
+
+- Dossier neuf (absent ou vide) : `--client` et `--boutique` sont obligatoires ; `rapport.json` et `scan.json` sont créés.
+- Dossier déjà créé par l'analyseur (source `statique`) : la source est **ajoutée** ; la source statique et `analyse.json`
+  gardent leurs octets. `--client` et `--boutique` sont facultatifs, mais refusés s'ils diffèrent du rapport.
+- Code 2 et **rien n'est écrit** si `rapport.json` est illisible, d'un autre format ou contraire au contrat, s'il contient
+  déjà une source `dynamique`, si `scan.json` existe déjà, ou si le scan échoue (code 2 : ni `scan.json` ni source).
+  Le dossier est contrôlé avant l'ouverture du navigateur.
+
+## Tests hors ligne : les boutiques factices
+
+Aucun test n'accède au réseau. Chaque boutique de `tests/fixtures/boutiques/<nom>/` a un `routes.json` ; le Routeur de
+`tests/produit/boutiques.py` intercepte `context.route("**/*")` (pages, iframes, bacs à sable `web-pixel-sandbox`). Une
+requête hors `routes.json` est abandonnée, notée, et fait échouer `lancer()`. Playwright n'intercepte pas la requête qui
+suit un 3xx servi par une route : une boutique factice redirige donc côté client (`/password`), le Routeur refuse tout
+3xx et note toute requête née d'une redirection. Les tests qui ouvrent Chromium portent le marqueur `navigateur`.
+
+## Sources du catalogue
+
+Pages officielles de l'éditeur lues le 23/12/2026 avec `scripts/lire_page.py` ; « date » est celle que la page affiche.
+Le catalogue est dans `src/scanner_boutique/catalogue.py`.
+
+| Traceur ou CMP | Source officielle | Date de la page | Confirmé par la page |
+|---|---|---|---|
+| Meta Pixel | https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/fbp-and-fbc ; https://developers.facebook.com/documentation/meta-pixel/get-started | aucune | cookie `_fbp` ; `connect.facebook.net`, `www.facebook.com` |
+| Google Analytics | https://support.google.com/analytics/answer/11397207?hl=en ; https://developers.google.com/tag-platform/security/guides/csp | CSP : 2026-12-08 | cookies `_ga`, `_ga_<id>` ; `*.google-analytics.com` |
+| Google Ads | https://business.safety.google/adscookies | aucune | cookie `_gcl_au` ; `googleadservices.com`, `doubleclick.net` |
+| Google Tag Manager | https://developers.google.com/tag-platform/security/guides/csp | 2026-12-08 | `www.googletagmanager.com` |
+| TikTok Pixel | https://ads.tiktok.com/help/article/using-cookies-with-tiktok-pixel | juillet 2025 | cookie `_ttp` |
+| Microsoft Ads | https://learn.microsoft.com/en-us/advertising/msa-help/hlp_ba_proc_uetv2addtag | 2026-12-22 | `bat.bing.com` |
+| Microsoft Clarity | https://learn.microsoft.com/en-us/clarity/setup-and-installation/cookie-list | 2026-10-16 | cookies `_clck`, `_clsk` |
+| Contentsquare | https://docs.contentsquare.com/en/web/cookies ; https://docs.contentsquare.com/en/web/content-security-policy | 2026-11-06 ; 2026-12-06 | cookie `_cs_c` ; `*.contentsquare.net`, `*.contentsquare.com` |
+| Klaviyo | https://help.klaviyo.com/hc/en-us/articles/360034666712 ; https://developers.klaviyo.com/.well-known/skills/klaviyo-vercel-shop/references/csp.md | 2026-10-26 (cookies) | cookie `__kla_id` ; `static.klaviyo.com`, `a.klaviyo.com` |
+| OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn | aucune | `cdn.cookielaw.org`, `*onetrust.com` |
+| Cookiebot | https://support.cookiebot.com/hc/en-us/articles/360018907220-What-is-Content-Security-Protocol | non lue | `consent.cookiebot.com`, `consentcdn.cookiebot.com` |
+| Didomi | https://developers.didomi.io/cmp/web-sdk/getting-started | aucune | `sdk.privacy-center.org`, `api.privacy-center.org` |
+| Usercentrics | https://support.usercentrics.com/hc/en-us/articles/17328859437852-Which-Usercentrics-domains-do-I-need-to-define-if-I-use-Content-Security-Policy-CSP | 2026-08-11 | `app.usercentrics.eu`, `*.usercentrics.eu` |
+| iubenda | https://www.iubenda.com/en/help/12260 | 2026-11-30 | `cdn.iubenda.com`, `*.iubenda.com` |
+
+Cookies propres à Shopify : https://www.shopify.com/legal/cookies (« Last updated: December 14, 2026 ») confirme `cart`,
+`cart_currency`, `localization` et les familles `_shopify_*` et `_shop_app_*`. `_tracking_consent` vient du critère SB5 ;
+la page ne le cite pas.
+
+**Dans le catalogue sans confirmation par la page lue** (le critère d'acceptation les impose ou l'usage les justifie) :
+les cookies `_uetvid` et `_uetsid` (Microsoft Ads) et l'hôte `analytics.tiktok.com` (TikTok Pixel).
+
+## Le kit factory
+
+Le dépôt a été amorcé par le kit de démarrage de la méthode « dark factory » (`morgan2023972/factory-kit`) : une usine
+logicielle où un agent transforme une issue en pull request fusionnée seule, sous des garde-fous que l'agent ne peut
+pas modifier. Le kit est tiré de l'analyseur statique de thème Shopify, où la méthode a atteint le niveau 5 ; il n'en
+reprend que la partie générique, paramétrée par un seul fichier, `factory.toml`. Les sections qui suivent décrivent le
+kit ; le produit témoin `exemple` y reste jusqu'en V3.1.
 
 ## Contenu
 
@@ -167,8 +288,8 @@ produit le remplace dans ses propres commits `tests:` puis `feat:` (et adapte `[
 
 ## Tests
 
-`python -m pytest -v`. Marqueurs : `lent` (dépôts git temporaires, hook), `scenarios`, `navigateur` et `pdf`
-(lire_page.py : ignorés hors CI sans Playwright ou pypdf, en échec en CI s'ils manquent), `reseau`, `reseau_externe`.
+`python -m pytest -v`. Marqueurs : `lent` (dépôts git temporaires, hook), `scenarios`, `navigateur` (lire_page.py et scanner de boutique) et `pdf`
+(ignorés hors CI sans Playwright ou pypdf, en échec en CI s'ils manquent), `reseau`, `reseau_externe`.
 Aucun test ne touche le réseau.
 
 ## Limites connues
@@ -201,6 +322,25 @@ Aucun test ne touche le réseau.
 - `--jq` n'est pas exécuté par les faux `gh` des tests : les filtres jq des workflows ne sont vérifiés qu'en réel.
 - `scripts/lire_page.py` ne lit pas les pages derrière une connexion, et un 401/403 reste un échec.
 - Les scénarios comparent le JSON à l'identique : un produit dont la sortie n'est pas déterministe échoue.
+- **Scanner de boutique V3.0** : Playwright est la seule dépendance d'exécution, une exception à la règle
+  « bibliothèque standard uniquement » (le test `test_U1` du kit exige exactement cette dépendance). La commande des
+  scénarios cachés vise encore le témoin `exemple` ; elle change en V3.1 (HAR). Le bandeau et le refus sont prévus en V3.1, l'inventaire
+  des pixels en V3.2 (`sans_objet` dans `scan.json`).
+- **Reportés faute de source officielle lisible** : les cookies `FPID` et `FPLC` (la page Google « tag gateway » ne les
+  cite pas ; seuls des blogs tiers les décrivent), les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
+  les donne), `analytics.google.com` et les hôtes de Microsoft Clarity (non cités par les pages lues). Un tel hôte reste
+  signalé en code 1 comme « tiers non identifié » ; un tel cookie posé sur le domaine de la boutique est listé dans
+  `cookies_autres`. Les cookies Shopify autres que ceux de la page officielle (`cart_sig`, `keep_alive`…) y tombent aussi.
+- Le domaine de la boutique est l'hôte saisi (sans `www.`), l'hôte final et leurs sous-domaines, sans liste publique des
+  suffixes : sur `boutique.exemple.fr`, un script servi par `cdn.exemple.fr` est signalé comme tiers non identifié.
+- Les bibliothèques sur CDN public (`bibliotheque_cdn`) sont listées pour information : l'adresse IP du visiteur part
+  quand même vers ces hôtes. Chromium tourne sans en-tête, avec son agent utilisateur d'origine : une boutique qui le
+  refuse donne le code 2, sans contournement. Les WebSocket et les service workers ne sont pas observés (bloqués).
+- Une seule page est visitée : ce qui ne part qu'après un clic, une autre page ou plus de 30 s n'est pas vu. L'observation
+  de 30 s vient de listes d'hôtes stables entre 30 et 60 s sur 7 boutiques mesurées les 19 et 22/12.
+- Playwright n'intercepte pas la requête qui suit un 3xx servi par une route : les boutiques factices ne simulent pas de
+  redirection serveur (celle de `/password` est faite côté client) ; la détection de `/password` lit l'URL finale après
+  l'observation.
 
 ## Origine
 

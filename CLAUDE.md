@@ -46,24 +46,36 @@ Deux parties : la section **Noyau** vient du kit factory et ne se modifie jamais
 
 ## Produit
 
-`exemple` : produit témoin du kit. Il liste les fichiers d'un dossier et reconnaît leur format par extension.
+`scanner-boutique` : visite une boutique dans Chromium (Playwright) et relève, avant tout consentement, ce qui part
+vers des tiers (requêtes et cookies). Sortie texte ou JSON (`scan.json`), écriture possible dans un dossier de
+rapport `rapport-v1` commun avec l'analyseur de thème. V3.0 : accès, phase avant consentement, sortie, rapport ;
+le bandeau et le refus viennent en V3.1, l'inventaire des pixels Shopify en V3.2.
 
 ### Commandes
 
-- Tests : `python -m pytest -v`
-- Lancement sans installation : `PYTHONPATH=src python -m exemple <dossier> [--json]`
-- Lancement installé : `pip install .` puis `exemple <dossier> [--json]`
+- Tests : `python -m pytest -v` (les tests marqués `navigateur` ouvrent Chromium : `python -m playwright install chromium`)
+- Lancement sans installation : `PYTHONPATH=src python -m scanner_boutique <url> [--json] [--pays P] [--rapport DOSSIER --client C --boutique B]`
+- Lancement installé : `pip install .` puis `scanner-boutique <url> [--json] ...`
 
 ### Contraintes techniques
 
-- Python 3.11+, bibliothèque standard uniquement ; pytest en dépendance de dev.
+- Python 3.11+ ; Playwright est la seule dépendance d'exécution (exception à « bibliothèque standard uniquement ») ;
+  pytest en dépendance de dev.
+- Aucun test n'accède au réseau : chaque test intercepte toutes les requêtes du contexte (`context.route("**/*")`) sur
+  une boutique factice de `tests/fixtures/boutiques/` ; une requête non prévue fait échouer le test.
+- Pas de contournement d'un anti-robot (ni faux agent utilisateur, ni captcha) ; une seule navigation, sans nouvelle tentative.
+- On attend `domcontentloaded` (jamais `load`), puis une observation de 30 s ; document prêt en 45 s au plus.
+- Sortie déterministe : trouvailles triées, seule date = le champ `date` (`--date` pour les tests).
 
 ### Codes de sortie
 
-- 0 : tous les formats reconnus
-- 1 : au moins un fichier de format inconnu
-- 2 : dossier absent ou illisible
+- 0 : rien à signaler
+- 1 : au moins une trouvaille `tiers`
+- 2 : analyse impossible ou incomplète (URL invalide, boutique injoignable, délai dépassé, accès refusé, boutique
+  protégée, rapport inutilisable) ; il prime sur 1
 
 ### Catalogue
 
-- Tout format reconnu a une entrée dans `src/exemple/formats.py` (extension en minuscules → nom affiché).
+- Hôtes, cookies, CDN, CMP et hôtes Shopify sont dans `src/scanner_boutique/catalogue.py`. Tout traceur nommé a une
+  ligne de source officielle dans le tableau « Sources du catalogue » du README ; sans source lue, il est reporté et dit.
+- Le témoin `exemple` du kit (`src/exemple/`) et ses deux scénarios cachés restent jusqu'en V3.1.
