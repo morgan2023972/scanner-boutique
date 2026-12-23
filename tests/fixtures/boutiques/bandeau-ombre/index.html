@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bandeau maison dans une racine fantôme (shadow DOM), qui mémorise le refus hors des cookies</title>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="hote-du-bandeau"></div>
+<script>
+if (!localStorage.getItem("refus")) {
+  var racine = document.getElementById("hote-du-bandeau").attachShadow({mode: "open"});
+  racine.innerHTML = "<div style='position:fixed;bottom:0;left:0;right:0;background:#eee'>" +
+    "<button>Continue without accepting</button><button>Accept all</button></div>";
+  racine.querySelector("button").addEventListener("click", function () {
+    localStorage.setItem("refus", "1");
+    racine.innerHTML = "";
+  });
+}
+</script>
+</body>
+</html>

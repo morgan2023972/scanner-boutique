@@ -35,7 +35,7 @@ def test_SA1_boutique_sans_tiers_code_0():
     avant = data["phases"]["avant_consentement"]
     assert avant["statut"] == "fait" and avant["trouvailles"] == []
     refus = data["phases"]["apres_refus"]
-    assert refus["statut"] == "sans_objet" and refus["raison"] == "prévu en V3.1"
+    assert refus["statut"] == "impossible" and refus["raison"] == "aucun bandeau détecté depuis la localisation déclarée"
     assert data["code_sortie"] == 0 and data["erreurs"] == [] and data["plateforme"] == "shopify"
     assert data["url"] == URL
     assert {"cdn.shopify.com", "exemple.test", "shop.app"} <= set(avant["hotes_contactes"])

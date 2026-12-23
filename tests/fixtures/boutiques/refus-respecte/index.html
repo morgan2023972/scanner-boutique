@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bandeau Pandectes, refus respecté</title>
+<script>
+window.Shopify = {shop: "exemple.test", customerPrivacy: {
+  getRegion: function () { return "FRIDF"; }, shouldShowBanner: function () { return true; }}};
+var choix = /(^|; )_pandectes_gdpr=/.test(document.cookie);
+function poser(cookie) { document.cookie = cookie + "; domain=.exemple.test; path=/"; }
+poser("_shopify_y=11111111-aaaa");
+if (!choix) {
+  poser("_fbp=fb.1.1700000000.123456789");
+  var s = document.createElement("script");
+  s.src = "https://connect.facebook.net/fr_FR/fbevents.js";
+  document.head.appendChild(s);
+}
+</script>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="pandectes-banner" style="display:none"><div style="position:fixed;bottom:0;left:0;right:0;background:#eee">
+  <p>Nous utilisons des cookies.</p>
+  <a role="button" tabindex="0" id="non">Tout refuser</a>
+  <a role="button" tabindex="0">Tout accepter</a>
+</div></div>
+<script>
+var bandeau = document.getElementById("pandectes-banner");
+if (!choix) bandeau.style.display = "block";
+document.getElementById("non").addEventListener("click", function () {
+  poser("_pandectes_gdpr=refus");
+  bandeau.style.display = "none";
+});
+</script>
+</body>
+</html>

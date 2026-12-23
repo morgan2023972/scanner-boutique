@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Région MQ avec un bandeau : le clic, s'il avait lieu, appellerait /clic.gif</title>
+<script>
+window.Shopify = {shop: "exemple.test", customerPrivacy: {
+  getRegion: function () { return "MQ"; }, shouldShowBanner: function () { return false; }}};
+</script>
+<script async src="https://connect.facebook.net/fr_FR/fbevents.js"></script>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;background:#eee">
+  <button onclick="new Image().src = 'https://exemple.test/clic.gif'">Tout refuser</button>
+</div>
+</body>
+</html>

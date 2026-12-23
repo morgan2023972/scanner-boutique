@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Shopify ne demande pas de bandeau, des traceurs se chargent</title>
+<script>
+window.Shopify = {shop: "exemple.test", customerPrivacy: {
+  getRegion: function () { return "FRIDF"; }, shouldShowBanner: function () { return false; }}};
+</script>
+<script async src="https://connect.facebook.net/fr_FR/fbevents.js"></script>
+</head>
+<body>
+<h1>Boutique</h1>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://exemple.test/bloque.js": {"action": "attendre"}
+  },
+  "vides": []
+}

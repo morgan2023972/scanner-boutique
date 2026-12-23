@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>La CMP choisit ses libellés d'après la langue du navigateur (pas de refus en français)</title>
+</head>
+<body>
+<h1>Boutique</h1>
+<div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;background:#eee"></div>
+<script>
+document.cookie = "langue=" + navigator.language + "; domain=.exemple.test; path=/";
+document.getElementById("onetrust-banner-sdk").innerHTML = /^fr/.test(navigator.language)
+  ? "<button>Paramétrer</button><button>Tout accepter</button>"
+  : "<button>Reject all</button><button>Accept all</button>";
+</script>
+</body>
+</html>
