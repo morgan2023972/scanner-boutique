@@ -3,6 +3,7 @@ FORMATS = {
     ".csv": "CSV",
     ".json": "JSON",
     ".md": "Markdown",
+    ".toml": "TOML",
     ".txt": "Texte",
     ".yaml": "YAML",
     ".yml": "YAML",

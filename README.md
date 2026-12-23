@@ -20,6 +20,7 @@ lequel tourne son propre noyau d'usine.
 
 Produit témoin : `PYTHONPATH=src python -m exemple <dossier> [--json]`. Codes : 0 tous les formats reconnus,
 1 au moins un format inconnu, 2 dossier absent ou illisible. Sortie JSON triée et déterministe.
+Formats reconnus : CSV, JSON, Markdown, Texte, TOML et YAML (`src/exemple/formats.py`).
 
 ## Méthode
 
