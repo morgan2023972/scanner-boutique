@@ -1,0 +1,14 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"}
+  },
+  "vides": [
+    "https://cdn.shopify.com/s/files/1/0001/0001/t/1/assets/theme.css",
+    "https://cdn.shopify.com/s/files/1/0001/0001/t/1/assets/theme.js",
+    "https://exemple.test/assets/app.js",
+    "https://monorail-edge.shopifysvc.com/pixel.gif",
+    "https://checkout.shopifycloud.com/boutique.js",
+    "https://shop.app/checkouts/pay.js"
+  ]
+}

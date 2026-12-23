@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Redirection vers /password</title>
+<!-- Redirection côté client : Playwright n'intercepte pas la suite d'un 3xx servi par une route (voir boutiques.py). -->
+<script>location.replace("/password");</script>
+</head>
+<body></body>
+</html>

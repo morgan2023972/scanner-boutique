@@ -10,6 +10,7 @@ interdits_pr = [".github/", "scripts/", ".claude/", "pyproject.toml"]
 [tests]
 noyau = ["tests/produit/test_acceptance.py"]
 # pypdf et Playwright servent à scripts/lire_page.py (couche adaptable) : leurs tests échouent en CI sans eux.
+# Playwright sert aussi au scanner de boutique (dépendance d'exécution du paquet) ; Chromium vient d'installations.
 dependances_dev = ["pytest", "pytest-xdist", "pypdf==7.3.1", "playwright"]
 installations = ["python -m playwright install --with-deps chromium"]
 

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boutique dont l'événement load n'arrive jamais</title>
+<script>window.Shopify = {shop: "exemple.test"};</script>
+<script>
+// Appel tiers 300 ms après le départ : captable seulement si l'observation continue après domcontentloaded.
+setTimeout(function () {
+  var s = document.createElement("script");
+  s.src = "https://connect.facebook.net/fr_FR/fbevents.js";
+  document.head.appendChild(s);
+}, 300);
+</script>
+</head>
+<body>
+<h1>load jamais</h1>
+<!-- Une image qui ne répond jamais : le document est prêt, mais load n'arrive pas. -->
+<img src="https://exemple.test/lent.gif" alt="">
+</body>
+</html>

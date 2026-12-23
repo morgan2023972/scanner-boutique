@@ -1,0 +1,12 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://exemple.test/embed.html": {"fichier": "embed.html"},
+    "https://exemple.test/wpm@1/custom/web-pixel-1@1/sandbox/modern/": {"fichier": "sandbox.html"}
+  },
+  "vides": [
+    "https://bat.bing.com/bat.js",
+    "https://analytics.tiktok.com/i18n/pixel/events.js"
+  ]
+}

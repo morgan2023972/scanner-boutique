@@ -1,0 +1,7 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"action": "abandon"}
+  },
+  "vides": []
+}

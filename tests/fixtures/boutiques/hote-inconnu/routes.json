@@ -1,0 +1,10 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://tracker.inconnu.example/t.js": {
+      "entetes": {"set-cookie": "uid=abc123; Domain=tracker.inconnu.example; Path=/; Secure; SameSite=None"}
+    }
+  },
+  "vides": []
+}

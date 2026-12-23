@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boutique dont un script pose des cookies de traceurs</title>
+<script>window.Shopify = {shop: "exemple.test"};</script>
+<script>
+// Aucun appel réseau vers les éditeurs : seuls les cookies sont posés, sur le domaine de la boutique.
+(function () {
+  var attributs = "; domain=.exemple.test; path=/";
+  [
+    "_fbp=fb.1.1700000000.123456789",
+    "_ga=GA1.1.111.222",
+    "_ga_ABC123XYZ=GS1.1.333.1.1.444.0.0.0",
+    "_gcl_au=1.1.555.666",
+    "_ttp=01ABCDEF",
+    "_uetvid=aa11bb22",
+    "_uetsid=cc33dd44",
+    "_clck=abc|2|f1",
+    "_clsk=def|1|f2",
+    "_cs_c=0",
+    "__kla_id=eyJjaWQiOiJ4In0="
+  ].forEach(function (cookie) { document.cookie = cookie + attributs; });
+})();
+</script>
+</head>
+<body>
+<h1>Cookies posés par script</h1>
+</body>
+</html>

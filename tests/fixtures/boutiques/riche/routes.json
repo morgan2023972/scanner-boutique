@@ -1,0 +1,16 @@
+{
+  "url": "https://exemple.fr/",
+  "routes": {
+    "https://exemple.fr/": {"fichier": "index.html"}
+  },
+  "vides": [
+    "https://cdn.shopify.com/s/files/1/0001/0001/t/1/assets/theme.js",
+    "https://static.klaviyo.com/onsite/js/klaviyo.js",
+    "https://www.googletagmanager.com/gtm.js",
+    "https://tracker.inconnu.example/t.js",
+    "https://connect.facebook.net/fr_FR/fbevents.js",
+    "https://cdn.cookielaw.org/scripttemplates/otSDKStub.js",
+    "https://code.jquery.com/jquery-3.7.1.min.js",
+    "https://bat.bing.com/bat.js"
+  ]
+}

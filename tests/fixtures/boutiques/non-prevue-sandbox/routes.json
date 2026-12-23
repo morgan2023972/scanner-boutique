@@ -1,0 +1,8 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://exemple.test/wpm@1/custom/web-pixel-2@1/sandbox/modern/": {"fichier": "sandbox.html"}
+  },
+  "vides": []
+}

@@ -1,0 +1,19 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"}
+  },
+  "vides": [
+    "https://cdn.shopify.com/s/files/1/0001/0001/t/1/assets/theme.js",
+    "https://checkout.shopifycloud.com/boutique.js",
+    "https://shop.app/checkouts/pay.js",
+    "https://monorail-edge.shopifysvc.com/pixel.gif",
+    "https://exemple.test/assets/app.js",
+    "https://code.jquery.com/jquery-3.7.1.min.js",
+    "https://cdn.cookielaw.org/scripttemplates/otSDKStub.js",
+    "https://consent.cookiebot.com/uc.js",
+    "https://sdk.privacy-center.org/loader.js",
+    "https://app.usercentrics.eu/browser-ui/latest/loader.js",
+    "https://cdn.iubenda.com/cs/iubenda_cs.js"
+  ]
+}

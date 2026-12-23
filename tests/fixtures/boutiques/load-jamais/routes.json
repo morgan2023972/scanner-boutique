@@ -1,0 +1,10 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://exemple.test/lent.gif": {"action": "attendre"}
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js"
+  ]
+}

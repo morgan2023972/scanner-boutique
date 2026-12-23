@@ -1,14 +1,16 @@
 [project]
-name = "exemple"
+name = "scanner-boutique"
 version = "0.1.0"
-description = "Produit témoin du kit factory : reconnaît le format des fichiers d'un dossier"
+description = "Scanner de boutique Shopify : relève, dans Chromium piloté par Playwright, ce qui part vers des tiers"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["playwright>=1.49"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-xdist"]
 
 [project.scripts]
+scanner-boutique = "scanner_boutique.cli:main"
+# Produit témoin du kit, gardé jusqu'à la V3.1 : les scénarios cachés le lancent encore (pip install .).
 exemple = "exemple.cli:main"
 
 [build-system]

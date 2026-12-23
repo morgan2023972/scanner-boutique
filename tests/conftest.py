@@ -15,7 +15,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "reseau: test nécessitant un accès réseau")
     config.addinivalue_line("markers", "lent: test qui crée des dépôts git temporaires ou lance le hook (exclu par verifier.py --rapide)")
     config.addinivalue_line("markers", "scenarios: tests de scripts/scenarios.py contre un faux dépôt de scénarios")
-    config.addinivalue_line("markers", "navigateur: test de scripts/lire_page.py --navigateur (Playwright + Chromium) ; ignoré sans Playwright hors CI")
+    config.addinivalue_line("markers", "navigateur: test qui ouvre Chromium par Playwright (scripts/lire_page.py --navigateur, scanner-boutique) ; ignoré sans Playwright hors CI")
     config.addinivalue_line("markers", "reseau_externe: test sur une vraie page web ; ignoré sauf RESEAU_EXTERNE=1")
     config.addinivalue_line("markers", "pdf: test de lecture d'un PDF par scripts/lire_page.py (pypdf) ; ignoré sans pypdf hors CI")
 

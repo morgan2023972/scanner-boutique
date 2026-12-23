@@ -49,7 +49,10 @@ def test_S_workflow_lance_tout_sans_exclusion():
 
 def test_U1_xdist_en_dependance_de_dev_uniquement():
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert data["project"]["dependencies"] == []  # l'outil reste en bibliothèque standard
+    # V3.0 du scanner de boutique : Playwright est l'unique dépendance d'exécution (exception à « bibliothèque
+    # standard seulement », notée au README). Toute autre dépendance, ou son retrait, reste refusée.
+    dependances = data["project"]["dependencies"]
+    assert len(dependances) == 1 and re.match(r"playwright\b", dependances[0])
     dev = data["project"]["optional-dependencies"]["dev"]
     assert any(d.startswith("pytest-xdist") for d in dev)
     assert any(d.split("=")[0].split(">")[0].strip() == "pytest" for d in dev)

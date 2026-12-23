@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boutique riche : hôtes et cookies dans le désordre, appels échelonnés</title>
+<script>
+window.Shopify = {shop: "exemple.fr", customerPrivacy: {getRegion: function () { return "FRIDF"; }}};
+function charger(src, delai) {
+  setTimeout(function () {
+    var s = document.createElement("script");
+    s.src = src;
+    document.head.appendChild(s);
+  }, delai);
+}
+function poser(cookie, delai) {
+  setTimeout(function () { document.cookie = cookie + "; domain=.exemple.fr; path=/"; }, delai);
+}
+// Ordre volontairement ni alphabétique ni chronologique.
+charger("https://static.klaviyo.com/onsite/js/klaviyo.js", 20);
+charger("https://www.googletagmanager.com/gtm.js", 140);
+charger("https://tracker.inconnu.example/t.js", 60);
+charger("https://connect.facebook.net/fr_FR/fbevents.js", 100);
+charger("https://cdn.cookielaw.org/scripttemplates/otSDKStub.js", 10);
+charger("https://code.jquery.com/jquery-3.7.1.min.js", 120);
+charger("https://bat.bing.com/bat.js", 40);
+poser("_ga=GA1.1.111.222", 30);
+poser("theme_pref=sombre", 90);
+poser("_shopify_y=11111111-aaaa", 10);
+poser("__kla_id=eyJjaWQiOiJ4In0=", 70);
+poser("_fbp=fb.1.1700000000.123456789", 110);
+poser("cart=c1abc", 50);
+poser("_clck=abc|2|f1", 130);
+</script>
+<script src="https://cdn.shopify.com/s/files/1/0001/0001/t/1/assets/theme.js" defer></script>
+</head>
+<body>
+<h1>Boutique riche</h1>
+</body>
+</html>

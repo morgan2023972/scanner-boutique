@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boutique avec les cookies propres à Shopify</title>
+<script>window.Shopify = {shop: "exemple.test"};</script>
+<script>
+(function () {
+  var attributs = "; domain=.exemple.test; path=/";
+  [
+    "_shopify_y=11111111-aaaa",
+    "_shopify_s=22222222-bbbb",
+    "_shop_app_cart=1",
+    "cart=c1abc",
+    "cart_currency=EUR",
+    "localization=FR",
+    "_tracking_consent=3.AMPS",
+    "theme_pref=sombre"
+  ].forEach(function (cookie) { document.cookie = cookie + attributs; });
+})();
+</script>
+</head>
+<body>
+<h1>Cookies Shopify, plus un cookie de la boutique absent de tout catalogue (theme_pref)</h1>
+</body>
+</html>
