@@ -7,12 +7,13 @@ HAR, ou restée sans réponse à l'enregistrement, est abandonnée. Rien ne part
 """
 import base64
 import json
+import os
 import re
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
 from pathlib import Path
-from urllib.parse import urldefrag, urljoin
+from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 
 from scanner_boutique.catalogue import COOKIES_ACCES
 
@@ -23,6 +24,7 @@ COOKIE_ACCES_LISIBLE = re.compile(r"((?:^|[;,\n])\s*(?:%s)=)[^;,\n]*" % "|".join
 ARGUMENTS_HORS_LIGNE = ["--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-server"]
 REDIRECTIONS = (301, 302, 303, 307, 308)
 SAUTS_MAX = 20
+LONGUEUR_CHANGEANTE = 8  # caractères : une heure en secondes en a 10, un tirage davantage
 # En-têtes qui décrivent le transport d'origine : le HAR contient le corps déjà décodé.
 ENTETES_DE_TRANSPORT = ("content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive")
 
@@ -43,6 +45,20 @@ def verifier_destination(chemin):
         raise ErreurHar(f"enregistrement impossible : le dossier {chemin.parent} n'existe pas")
 
 
+def brouillon(chemin):
+    """Où Playwright écrit le HAR brut : le nom final n'apparaît qu'une fois le fichier complété et masqué."""
+    chemin = Path(chemin)
+    return chemin.with_name(chemin.name + ".partiel")
+
+
+def publier(brut, chemin):
+    try:
+        os.replace(brut, chemin)
+    except OSError as e:
+        Path(brut).unlink(missing_ok=True)
+        raise ErreurHar(f"enregistrement impossible : {e}") from None
+
+
 def _masquer(har):
     """Masque la valeur des cookies d'accès : elle ouvre la boutique protégée à qui lit le fichier."""
     for entree in har["log"]["entries"]:
@@ -58,8 +74,8 @@ def _masquer(har):
 def completer(chemin, url, rechargement, cookies_acces=()):
     """Ajoute au HAR écrit par Playwright l'URL saisie et l'instant du rechargement (datetime UTC, ou None).
 
-    `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. Si le masquage
-    échoue, le fichier est supprimé.
+    `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. En cas d'échec,
+    le fichier est supprimé.
     """
     chemin = Path(chemin)
     try:
@@ -72,8 +88,7 @@ def completer(chemin, url, rechargement, cookies_acces=()):
                  "httpOnly": bool(c.get("httpOnly"))} for c in cookies_acces]
         chemin.write_bytes((json.dumps(har, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
     except (OSError, ValueError, KeyError, TypeError) as e:
-        if cookies_acces:
-            chemin.unlink(missing_ok=True)
+        chemin.unlink(missing_ok=True)
         raise ErreurHar(f"enregistrement impossible : {e}") from None
 
 
@@ -86,6 +101,15 @@ def _instant(texte):
 
 def _sans_fragment(url):
     return urldefrag(url).url
+
+
+def _sans_requete(url):
+    return url.split("#")[0].split("?")[0]
+
+
+def _changeante(url):
+    """Vrai si l'adresse porte, après le « ? », une valeur assez longue pour être une heure ou un tirage au hasard."""
+    return any(len(valeur) >= LONGUEUR_CHANGEANTE for _, valeur in parse_qsl(urlsplit(url).query))
 
 
 def _reponse(entree):
@@ -143,12 +167,18 @@ def decaler_expiration(set_cookie, instant, maintenant):
 class Rejeu:
     def __init__(self, url, entrees, rechargement=None, cookies_acces=()):
         self.url, self.cookies_acces = url, cookies_acces
-        self._phases = [{}, {}]
+        self._phases = [{}, {}]  # réponses par (méthode, adresse), avant puis après le rechargement
+        self._chemins = [{}, {}]  # les mêmes, adresse sans sa partie « ?… »
         for cle, reponse in entrees:
             apres = rechargement is not None and reponse["instant"] >= rechargement
-            self._phases[1 if apres else 0].setdefault(cle, []).append(reponse)
+            phase, (methode, adresse) = (1 if apres else 0), cle
+            self._phases[phase].setdefault(cle, []).append(reponse)
+            self._chemins[phase].setdefault((methode, _sans_requete(adresse)), []).append(reponse)
         self._phase = 0
+        self.instant = entrees[0][1]["instant"]  # début de l'enregistrement : heure de départ du rejeu
         self._rangs = {}
+        self.absentes = 0  # demandes sans réponse enregistrée, abandonnées
+        self.replis = 0  # demandes servies par une réponse de même chemin
         self.sauts = []  # URL traversées par les redirections, que le navigateur ne demande pas lui-même
 
     def recharger(self):
@@ -156,29 +186,43 @@ class Rejeu:
         self._phase = 1
 
     def _suivante(self, methode, url):
-        cle = (methode, _sans_fragment(url))
+        """Réponse enregistrée pour cette adresse ; à défaut, pour le même chemin.
+
+        Les requêtes de mesure portent une heure ou un tirage après le « ? », différents à chaque visite : la n-ième
+        demande d'un chemin reçoit alors la n-ième réponse enregistrée pour ce chemin. Sans valeur de ce genre
+        (« ?page=2 »), l'adresse désigne un autre contenu : pas de repli.
+        """
+        reponse = self._tirer(self._phases, (methode, _sans_fragment(url)))
+        if reponse is None and _changeante(url):
+            reponse = self._tirer(self._chemins, (methode, _sans_requete(url)))
+            self.replis += reponse is not None
+        return reponse
+
+    def _tirer(self, index, cle):
         # Après le rechargement, une réponse d'avant peut servir (cache) ; avant, jamais une réponse d'après le refus.
         for phase in range(self._phase, -1, -1):
-            reponses = self._phases[phase].get(cle)
+            reponses = index[phase].get(cle)
             if reponses:
-                rang = self._rangs.get((phase, cle), 0)
-                self._rangs[phase, cle] = rang + 1
-                return self._sans_304(cle, reponses[min(rang, len(reponses) - 1)])
+                place = (index is self._chemins, phase, cle)
+                rang = self._rangs.get(place, 0)
+                self._rangs[place] = rang + 1
+                return self._sans_304(index, cle, reponses[min(rang, len(reponses) - 1)])
         return None
 
-    def _sans_304(self, cle, reponse):
-        """« Non modifié » renvoie au cache, absent du rejeu : on sert la réponse complète connue de cette URL."""
+    def _sans_304(self, index, cle, reponse):
+        """« Non modifié » renvoie au cache, absent du rejeu : on sert la réponse complète connue de cette adresse."""
         if reponse["statut"] != 304:
             return reponse
-        toutes = [r for phase in self._phases[:self._phase + 1] for r in phase.get(cle, [])]
+        toutes = [r for phase in index[:self._phase + 1] for r in phase.get(cle, [])]
         return next((r for r in toutes if r["statut"] == 200), {**reponse, "statut": 200})
 
     def arrivee(self, url):
         """Adresse finale de la page de départ, redirections suivies dans le HAR (les sauts sont notés)."""
         for _ in range(SAUTS_MAX):
+            avant = dict(self._rangs), self.replis
             reponse = self._suivante("GET", url)
             if reponse is None or reponse["statut"] not in REDIRECTIONS or not reponse["vers"]:
-                self._rangs.pop((self._phase, ("GET", _sans_fragment(url))), None)  # la page elle-même reste à servir
+                self._rangs, self.replis = avant  # la page elle-même reste à servir
                 return url
             self.sauts.append(url)
             url = reponse["vers"]
@@ -191,6 +235,7 @@ class Rejeu:
         reponse = self._suivante(methode, url)
         for _ in range(SAUTS_MAX):
             if reponse is None or reponse["statut"] <= 0:
+                self.absentes += 1
                 return route.abort("failed")
             if reponse["statut"] not in REDIRECTIONS or not reponse["vers"]:
                 return route.fulfill(status=reponse["statut"], headers=self._entetes(reponse), body=reponse["corps"])

@@ -12,7 +12,7 @@ Toute impossibilité d'accès devient une ErreurAcces dont le message est celui 
 from datetime import datetime, timezone
 from urllib.parse import urldefrag, urlsplit
 
-from scanner_boutique import catalogue, classement, rejeu
+from scanner_boutique import catalogue, classement, rejeu, temps
 from scanner_boutique.bandeau import chercher
 from scanner_boutique.classement import Observation
 
@@ -65,10 +65,11 @@ class ErreurAcces(Exception):
 
 
 def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", attente_bandeau=5.0, enregistrer=None,
-             rejouer=None, mot_de_passe=None):
+             rejouer=None, mot_de_passe=None, diagnostic=None):
     """Visite `url` ; durées en secondes ; `preparer_contexte(context)` sert aux tests.
 
     `enregistrer` : chemin du HAR à écrire ; `rejouer` : Rejeu à la place du réseau.
+    `diagnostic` : fonction qui reçoit les compteurs du rejeu, même s'il échoue.
     `mot_de_passe` : seulement pour la boutique de développement de l'utilisateur ; utilisé si `url` mène à /password.
     """
     try:
@@ -79,7 +80,7 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
     try:
         with sync_playwright() as p:
             try:
-                chromium = p.chromium.launch(args=rejeu.ARGUMENTS_HORS_LIGNE if rejouer else [])
+                chromium = p.chromium.launch(args=[*rejeu.ARGUMENTS_HORS_LIGNE, *temps.ARGUMENTS] if rejouer else [])
             except ErreurPlaywright:
                 raise ErreurAcces("Chromium absent (python -m playwright install chromium)") from None
             try:
@@ -91,12 +92,11 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                     contexte = chromium.new_context(**options, **plus)
                     if preparer_contexte is not None:
                         preparer_contexte(contexte)
-                    if rejouer:
-                        contexte.route("**/*", rejouer.servir)
                     return contexte
 
                 def visiter(cookies_acces=()):
-                    contexte = ouvrir(**({"record_har_path": enregistrer, "record_har_content": "embed"}
+                    brut = rejeu.brouillon(enregistrer) if enregistrer else None
+                    contexte = ouvrir(**({"record_har_path": brut, "record_har_content": "embed"}
                                          if enregistrer else {}))
                     if cookies_acces:
                         contexte.add_cookies(cookies_acces)
@@ -105,9 +105,12 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                     try:
                         return visite.faire(url, pays, attente_bandeau)
                     finally:
+                        if diagnostic is not None and rejouer:
+                            diagnostic(visite.rejeu.diagnostic())
                         contexte.close()  # c'est la fermeture du contexte qui écrit le HAR
                         if enregistrer:
-                            rejeu.completer(enregistrer, url, visite.rechargement, cookies_acces)
+                            rejeu.completer(brut, url, visite.rechargement, cookies_acces)
+                            rejeu.publier(brut, enregistrer)
 
                 observation = visiter(rejouer.cookies_acces if rejouer else ())
                 if mot_de_passe is None or classement.verifier_acces(observation) != classement.PROTEGEE:
@@ -166,6 +169,7 @@ class _Visite:
         self.requetes = []
         contexte.on("request", lambda requete: self.requetes.append(requete.url))
         self.page = contexte.new_page()
+        self.rejeu = temps.VisiteRejouee(contexte, self.page, rejouer) if rejouer else None
 
     def faire(self, url, pays, attente_bandeau):
         observation = self._charger(url)
