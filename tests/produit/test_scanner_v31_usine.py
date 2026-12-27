@@ -42,9 +42,18 @@ def test_SG2_tout_test_qui_ouvre_chromium_porte_le_marqueur_navigateur():
     assert sans_marqueur == []
 
 
-def test_la_commande_des_scenarios_caches_ne_change_pas():
+def test_les_scenarios_caches_rejouent_une_visite_enregistree():
+    # V3.1 (bascule après la V3.1c) : un scénario = entree/visite.har, rejoué hors ligne, pays et date fixés.
     config = tomllib.loads((ROOT / "factory.toml").read_bytes().decode("utf-8"))
-    assert config["scenarios"]["commande"] == ["python", "-m", "exemple", "{entree}", "--json"]
+    assert config["scenarios"]["commande"] == ["python", "-m", "scanner_boutique", "--rejouer", "{entree}/visite.har", "--pays", "FR", "--json", "--date", "2026-01-01T00:00:00"]
+    # Les scénarios lancent Chromium : leur installation l'installe (le job scenarios n'exécute que cette ligne).
+    assert config["scenarios"]["installation"] == "pip install . && python -m playwright install --with-deps chromium"
+
+
+def test_la_partie_produit_de_claude_md_ne_parle_plus_du_temoin_en_scenarios():
+    produit = (ROOT / "CLAUDE.md").read_bytes().decode("utf-8").split("<!-- noyau:fin -->", 1)[1]
+    assert "ses deux scénarios cachés restent jusqu'en V3.1" not in produit
+    assert "--rejouer" in produit and "--boutique-protegee" in produit
 
 
 @pytest.mark.parametrize("cmp_,id_,cookies", [
