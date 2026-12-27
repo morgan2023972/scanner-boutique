@@ -1,0 +1,12 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "index.html"},
+    "https://n0.example/a.js": {"corps": "suivant(1);"},
+    "https://n1.example/a.js": {"corps": "suivant(2);"},
+    "https://n2.example/a.js": {"corps": "suivant(3);"},
+    "https://n3.example/a.js": {"corps": "suivant(4);"},
+    "https://n4.example/a.js": {"corps": "suivant(5);"}
+  },
+  "vides": ["https://attente.example/a.js"]
+}

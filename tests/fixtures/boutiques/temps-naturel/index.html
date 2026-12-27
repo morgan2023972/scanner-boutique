@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Temps naturel</title></head>
+<body>
+<p>Chaque cookie dit ce que la page voit : fonctions d'origine ou remplacées, heure, hasard.</p>
+<script>
+  const poser = (nom) => { document.cookie = nom + '=1; path=/'; };
+  const fonctions = [Math.random, Date.now, Performance.prototype.now, Crypto.prototype.getRandomValues, Worker,
+    requestAnimationFrame, requestIdleCallback, IntersectionObserver, setTimeout,
+    Object.getOwnPropertyDescriptor(Document.prototype, 'cookie').set];
+  const natives = fonctions.every((f) => Function.prototype.toString.call(f).includes('[native code]'));
+  poser('natives_' + (natives ? 'oui' : 'non'));
+  poser('heure_' + Date.now());
+  poser('math_' + String(Math.random()).slice(2));
+  poser('crypto_' + crypto.getRandomValues(new Uint32Array(1))[0]);
+</script>
+</body>
+</html>
