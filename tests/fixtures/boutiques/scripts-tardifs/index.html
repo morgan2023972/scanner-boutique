@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Scripts tardifs</title></head>
+<body>
+<p>Chaque script en ajoute un autre, après un minuteur et une opération que le navigateur fait hors de la page. Le dernier
+installe l'API de Shopify et un bandeau sans refus.</p>
+<script>
+  window.Shopify = {};
+  const charger = (u) => { const s = document.createElement('script'); s.src = u; document.head.appendChild(s); };
+  const base = (nom) => new Promise((fin) => { const q = indexedDB.open(nom); q.onsuccess = q.onerror = fin; });
+  const suivant = async (n) => {
+    for (let i = 0; i < 4; i++) {
+      await crypto.subtle.digest('SHA-256', new Uint8Array(1e5));
+      await base('b' + n + i);
+    }
+    if (n < 5) return setTimeout(() => charger('https://n' + n + '.example/a.js'), 100);
+    Shopify.customerPrivacy = {getRegion: () => 'FRIDF', shouldShowBanner: () => true};
+    document.body.insertAdjacentHTML('beforeend', '<div id="onetrust-banner-sdk"><button>Tout accepter</button></div>');
+  };
+  suivant(0);
+  // Attente en boucle, sans minuteur, jusqu'à une certaine heure.
+  const canal = new MessageChannel(), depart = performance.now();
+  canal.port1.onmessage = () => {
+    if (performance.now() - depart < 1000) canal.port2.postMessage(0); else charger('https://attente.example/a.js');
+  };
+  canal.port2.postMessage(0);
+</script>
+</body>
+</html>
