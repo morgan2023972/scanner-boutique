@@ -1,0 +1,22 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {
+      "fichier": "../protegee/index.html"
+    },
+    "https://exemple.test/password": {
+      "fichier": "../protegee/password.html",
+      "entetes": {
+        "set-cookie": "_shopify_essential=ferme; Path=/"
+      }
+    },
+    "POST https://exemple.test/password": {
+      "statut": 429,
+      "corps": "Too many attempts",
+      "type": "text/html; charset=utf-8"
+    }
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js"
+  ]
+}

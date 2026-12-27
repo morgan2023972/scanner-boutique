@@ -4,7 +4,8 @@ Une boutique = un dossier tests/fixtures/boutiques/<nom>/ avec routes.json :
   {"url": <page de départ>, "routes": {<url sans requête>: <spec>}, "vides": [<url>, ...]}
 Une spec est {"fichier": "page.html"} (page du dossier), {"statut": 302, "location": <url>}, {"corps": "...",
 "type": "...", "entetes": {...}}, {"action": "abandon"} (connexion refusée) ou {"action": "attendre"} (jamais de
-réponse). Les « vides » répondent 200 avec un corps vide. Tout le reste est une requête non prévue : abandonnée,
+réponse). Une clé « POST <url> » répond à un envoi de formulaire ; {"mot_de_passe": <attendu>, "bon": <spec>,
+"faux": <spec>} y juge le champ `password`. Les envois sont notés dans `envois`. Les « vides » répondent 200 avec un corps vide. Tout le reste est une requête non prévue : abandonnée,
 notée dans `non_prevues`, et `lancer()` échoue (SG1). Aucun test ne touche le réseau : le Routeur intercepte
 `context.route("**/*")`, donc les requêtes des pages, des iframes et des bacs à sable.
 """
@@ -15,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 RACINE = Path(__file__).resolve().parents[2]
 BOUTIQUES = RACINE / "tests" / "fixtures" / "boutiques"
@@ -50,6 +51,7 @@ class Routeur:
         self.titre = titre
         self.demandes = []
         self.non_prevues = []
+        self.envois = []
         self.installe = False
 
     def installer(self, context):
@@ -66,7 +68,14 @@ class Routeur:
         url = route.request.url
         cle = sans_requete(url)
         self.demandes.append(url)
-        spec = self.routes.get(cle)
+        envoi = getattr(route.request, "method", "GET") == "POST"
+        if envoi:
+            self.envois.append([cle, route.request.post_data or ""])
+        spec = self.routes.get(f"POST {cle}") if envoi else None
+        spec = self.routes.get(cle) if spec is None else spec
+        if spec is not None and "mot_de_passe" in spec:
+            recu = parse_qs(self.envois[-1][1]).get("password")
+            spec = spec["bon"] if recu == [spec["mot_de_passe"]] else spec["faux"]
         if spec is None:
             if cle.endswith("/favicon.ico"):
                 return route.fulfill(status=204)
@@ -101,8 +110,10 @@ class Resultat(NamedTuple):
     journal: dict
 
 
-def lancer_brut(boutique, *args, statut=None, titre=None):
-    """Lance le scanner (sous-processus, PYTHONUTF8=1) contre la boutique factice. Ne juge pas le journal."""
+def lancer_brut(boutique, *args, statut=None, titre=None, variables=None):
+    """Lance le scanner (sous-processus, PYTHONUTF8=1) contre la boutique factice. Ne juge pas le journal.
+
+    `variables` : variables d'environnement du scanner ; celles du poste (SCANNER_*) sont retirées."""
     with tempfile.TemporaryDirectory() as tmp:
         journal = Path(tmp) / "journal.json"
         cmd = [sys.executable, str(LANCEUR), boutique, str(journal)]
@@ -111,19 +122,20 @@ def lancer_brut(boutique, *args, statut=None, titre=None):
         if titre is not None:
             cmd += ["--titre", titre]
         cmd += ["--", *map(str, args)]
-        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+        poste = {k: v for k, v in os.environ.items() if not k.upper().startswith("SCANNER_")}
+        env = {**poste, **(variables or {}), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
         p = subprocess.run(cmd, capture_output=True, env=env, timeout=180)
         if journal.exists():
             donnees = json.loads(journal.read_bytes().decode("utf-8"))
         else:
-            donnees = {"demandes": [], "non_prevues": [], "installe": False}
+            donnees = {"demandes": [], "non_prevues": [], "envois": [], "installe": False}
     assert b"\r" not in p.stdout, "fins de ligne CRLF sur la sortie standard (LF attendu)"
     return Resultat(p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8").replace("\r\n", "\n"), donnees)
 
 
-def lancer(boutique, *args, statut=None, titre=None):
+def lancer(boutique, *args, statut=None, titre=None, variables=None):
     """Comme lancer_brut, mais échoue si une requête n'était pas prévue ou si le contexte n'a pas été intercepté."""
-    r = lancer_brut(boutique, *args, statut=statut, titre=titre)
+    r = lancer_brut(boutique, *args, statut=statut, titre=titre, variables=variables)
     if r.journal["non_prevues"]:
         raise AssertionError("requête non prévue : " + ", ".join(r.journal["non_prevues"]))
     if not r.journal["installe"]:
@@ -131,9 +143,9 @@ def lancer(boutique, *args, statut=None, titre=None):
     return r
 
 
-def scan(boutique, *args, statut=None, titre=None):
+def scan(boutique, *args, statut=None, titre=None, variables=None):
     """Lance avec --json et les durées de test ; retourne (résultat, scan.json décodé)."""
-    r = lancer(boutique, "--json", *RAPIDE, *args, statut=statut, titre=titre)
+    r = lancer(boutique, "--json", *RAPIDE, *args, statut=statut, titre=titre, variables=variables)
     return r, json.loads(r.out)
 
 

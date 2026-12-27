@@ -35,9 +35,10 @@ def tiers(scan):
 
 def test_forme_du_scan_v30():
     scan = construire(shopify=True, region="FRIDF")
-    assert list(scan) == ["url", "pays", "date", "plateforme", "region_mesuree", "bandeau", "constats", "phases",
+    assert list(scan) == ["url", "pays", "date", "acces", "plateforme", "region_mesuree", "bandeau", "constats", "phases",
                           "pixels", "resume", "erreurs", "code_sortie"]
     assert scan["url"] == URL and scan["date"] == DATE and scan["pays"] == ""
+    assert scan["acces"] == "public"
     assert scan["plateforme"] == "shopify" and scan["region_mesuree"] == "FRIDF"
     assert scan["bandeau"] == {"statut": "fait", "detecte": False, "type": None, "refus_premier_niveau": None,
                                "demande_par_shopify": None}
@@ -90,6 +91,7 @@ def test_statut_serveur_autre_que_refus_est_injoignable():
 def test_echec_scan():
     scan = echec_scan(URL, "FR", DATE, "délai dépassé")
     assert scan["code_sortie"] == 2 and scan["erreurs"] == ["délai dépassé"]
+    assert scan["acces"] is None  # la boutique n'a pas été ouverte
     assert scan["pays"] == "FR" and scan["plateforme"] == "" and scan["region_mesuree"] == ""
     assert avant(scan) == {"statut": "echec", "trouvailles": [], "hotes_contactes": [], "cookies_shopify": [],
                            "cookies_autres": []}

@@ -1,0 +1,29 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {
+      "fichier": "../protegee/index.html"
+    },
+    "https://exemple.test/password": {
+      "fichier": "../protegee/password.html",
+      "entetes": {
+        "set-cookie": "_shopify_essential=ferme; Path=/"
+      }
+    },
+    "POST https://exemple.test/password": {
+      "mot_de_passe": "S3cret&é+ x%/\"9",
+      "bon": {
+        "corps": "<script>location.replace(\"/bienvenue\")</script>",
+        "type": "text/html; charset=utf-8"
+      },
+      "faux": {
+        "corps": "<script>location.replace(\"/password\")</script>",
+        "type": "text/html; charset=utf-8"
+      }
+    }
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js",
+    "https://exemple.test/bienvenue"
+  ]
+}

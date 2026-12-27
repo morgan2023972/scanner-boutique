@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bandeau natif de Shopify, en allemand</title>
+<!-- Adapté du relevé du 27/12/2026 : libellés allemands, absents de nos listes. -->
+<style>#shopify-pc__banner { position: fixed; bottom: 0; left: 0; right: 0; background: #eee; }</style>
+<script>
+window.Shopify = {shop: "exemple.test", customerPrivacy: {
+  getRegion: function () { return "FRIDF"; }, shouldShowBanner: function () { return true; }}};
+var choix = /(^|; )_shopify_cmp=/.test(document.cookie);
+function poser(cookie) { document.cookie = cookie + "; domain=.exemple.test; path=/"; }
+if (!choix) {
+  poser("_fbp=fb.1.1700000000.123456789");
+  var s = document.createElement("script");
+  s.src = "https://connect.facebook.net/fr_FR/fbevents.js";
+  document.head.appendChild(s);
+}
+</script>
+</head>
+<body>
+<h1>Boutique</h1>
+<section id="shopify-pc__banner" class="shopify-pc__banner__dialog" role="alertdialog" aria-modal="false" aria-labelledby="shopify-pc__banner__body-title" style="display: block;"><div class="shopify-pc__banner__wrapper"><div class="shopify-pc__banner__body"><h2 id="shopify-pc__banner__body-title">Cookie-Zustimmung</h2><p>We and our partners, including Shopify, use cookies and other technologies to personalize your experience, show you ads, and perform analytics, and we will not use cookies or other technologies for these purposes unless you accept them. Learn more in our  <a id="shopify-pc__banner__body-policy-link" href="https://exemple.test/policies/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p></div><div class="shopify-pc__banner__btns shopify-pc__banner__btns-granular"><button id="shopify-pc__banner__btn-manage-prefs" class="shopify-pc__banner__btn-manage-prefs" aria-haspopup="dialog" type="button"><span>Einstellungen verwalten</span></button><button id="shopify-pc__banner__btn-accept" class="shopify-pc__banner__btn-accept" type="button">Akzeptieren</button><button id="shopify-pc__banner__btn-decline" class="shopify-pc__banner__btn-decline" type="button">Ablehnen</button></div></div></section>
+<script>
+var bandeau = document.getElementById("shopify-pc__banner"), non = document.getElementById("shopify-pc__banner__btn-decline");
+if (choix) bandeau.style.display = "none";
+if (non) non.addEventListener("click", function () {
+  poser("_shopify_cmp=refus");
+  bandeau.style.display = "none";
+});
+</script>
+</body>
+</html>
