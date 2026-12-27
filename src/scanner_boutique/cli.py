@@ -43,6 +43,8 @@ def parser():
     har = ap.add_mutually_exclusive_group()
     har.add_argument("--enregistrer", metavar="FICHIER.har", help="enregistre la visite complète (jamais écrasé)")
     har.add_argument("--rejouer", metavar="FICHIER.har", help="rejoue hors ligne une visite enregistrée")
+    ap.add_argument("--diagnostic-rejeu", action="store_true",
+                    help="avec --rejouer : compteurs du rejeu sur la sortie d'erreur, sans adresse ni contenu")
     return ap
 
 
@@ -60,6 +62,10 @@ def _ecrire(flux, texte):
 def _erreur(message):
     _ecrire(sys.stderr, f"erreur : {message}\n")
     return 2
+
+
+def _diagnostic(compteurs):
+    _ecrire(sys.stderr, "diagnostic du rejeu : " + json.dumps(compteurs, ensure_ascii=False) + "\n")
 
 
 def url_valide(url):
@@ -148,6 +154,8 @@ def main(argv=None, preparer_contexte=None):
             ap.error("l'adresse de la boutique est obligatoire (sauf avec --rejouer)")
         if args.boutique_protegee and args.rejouer:
             ap.error("--boutique-protegee ne sert pas avec --rejouer (une visite se rejoue sans mot de passe)")
+        if args.diagnostic_rejeu and not args.rejouer:
+            ap.error("--diagnostic-rejeu ne sert qu'avec --rejouer")
     except SystemExit as sortie:
         return sortie.code if isinstance(sortie.code, int) else 2
     date = args.date or datetime.now().replace(microsecond=0).isoformat()
@@ -177,7 +185,8 @@ def main(argv=None, preparer_contexte=None):
         observation = navigateur.observer(args.url, args.delai, args.observation, preparer_contexte,
                                            pays=args.pays, attente_bandeau=args.attente_bandeau,
                                            enregistrer=args.enregistrer, rejouer=visite,
-                                           mot_de_passe=mot_de_passe)
+                                           mot_de_passe=mot_de_passe,
+                                           diagnostic=_diagnostic if args.diagnostic_rejeu else None)
     except navigateur.ErreurAcces as e:
         scan = classement.echec_scan(args.url, args.pays, date, str(e))
     else:

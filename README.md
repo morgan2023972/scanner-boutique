@@ -79,9 +79,23 @@ Remove-Item Env:SCANNER_MOT_DE_PASSE
 `--enregistrer visite.har` écrit la visite complète (avant, clic, rechargement), sans jamais écraser un fichier.
 `--rejouer visite.har` la rejoue **hors ligne**, sans adresse à donner (elle est dans le fichier) : chaque requête reçoit la
 réponse enregistrée, une requête absente du fichier est abandonnée, et Chromium est lancé sans résolution de nom ni
-proxy. Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`). Donner au rejeu le même `--pays` qu'à
-l'enregistrement. Les dates d'expiration des cookies sont décalées, pour qu'une vieille visite se rejoue comme au
-premier jour. Fichier absent, illisible ou qui n'est pas un HAR : code 2, sans navigateur. **Un HAR contient les cookies et
+proxy. Donner au rejeu le même `--pays` qu'à l'enregistrement. Un rejeu dure aussi longtemps que la visite.
+
+Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`), aux limites près dites dans « Limites connues ».
+**Au rejeu seulement**, ce qui varie d'une visite à l'autre est fixé ; en direct, tout reste naturel :
+
+- le hasard (`Math.random`, `crypto`) donne toujours les mêmes tirages ;
+- les réponses sont servies une par une, dans l'ordre des demandes ;
+- l'heure des pages part de celle de l'enregistrement et avance à la seconde près ;
+- une adresse qui porte une heure ou un tirage après le « ? » reçoit la réponse enregistrée pour le même chemin.
+
+`--diagnostic-rejeu` ajoute sur la sortie d'erreur les compteurs du rejeu (requêtes servies, servies par le même chemin,
+absentes…), sans adresse ni contenu : ils se partagent sans montrer la visite.
+
+Pendant l'enregistrement, le fichier s'appelle `visite.har.partiel` ; il prend son nom une fois complet et masqué. Un
+`.partiel` qui reste vient d'un arrêt brutal : **il n'est pas masqué, le supprimer.** Les dates d'expiration des cookies
+sont décalées, pour qu'une vieille visite se rejoue comme au premier jour. Fichier absent, illisible ou qui n'est pas un
+HAR : code 2, sans navigateur. **Un HAR contient les cookies et
 le contenu de la visite : le garder dans un endroit privé.**
 
 ### Codes de sortie
@@ -432,9 +446,11 @@ Aucun test ne touche le réseau.
   sur une vraie boutique de développement le maintien du choix après effacement et le nom du cookie d'accès
   (`_shopify_essential` ou `storefront_digest`) ; si Shopify en change, le scan s'arrête en code 2. Une page de mot de passe
   avec captcha donne aussi le code 2. Le journal de débogage de Playwright (variable `DEBUG`) peut montrer le mot de passe.
-- **Rejeu d'un HAR** : une adresse qui contient une valeur tirée au hasard ou l'heure n'est pas dans le fichier, donc abandonnée ;
-  un cookie posé par une réponse de redirection n'est pas reposé ; le rejeu peut donc voir un peu moins que la visite
-  en direct, mais toujours la même chose. L'heure des scripts est celle du rejeu.
+- **Rejeu d'un HAR** : une adresse qui porte une heure ou un tirage dans son chemin (avant le « ? »), ou une valeur courte
+  différente après, n'est pas retrouvée, donc abandonnée ; un cookie posé par une réponse de redirection n'est pas reposé.
+  Le rejeu peut donc voir un peu moins que la visite en direct. Peuvent encore varier d'un rejeu à l'autre : ce qui tombe
+  juste à la fin de l'observation, un script qui choisit selon la seconde en cours, et l'heure lue dans un Worker (celle
+  du rejeu). Sur un ordinateur très chargé, une réponse lente à arriver peut changer l'ordre.
 - **Reportés faute de source officielle lisible** : les cookies `FPID` et `FPLC` (la page Google « tag gateway » ne les
   cite pas ; seuls des blogs tiers les décrivent), les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
   les donne), `analytics.google.com` et les hôtes de Microsoft Clarity (non cités par les pages lues). Un tel hôte reste
