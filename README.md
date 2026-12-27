@@ -447,7 +447,9 @@ Aucun test ne touche le réseau.
   (`_shopify_essential` ou `storefront_digest`) ; si Shopify en change, le scan s'arrête en code 2. Une page de mot de passe
   avec captcha donne aussi le code 2. Le journal de débogage de Playwright (variable `DEBUG`) peut montrer le mot de passe.
 - **Rejeu d'un HAR** : une adresse qui porte une heure ou un tirage dans son chemin (avant le « ? »), ou une valeur courte
-  différente après, n'est pas retrouvée, donc abandonnée ; un cookie posé par une réponse de redirection n'est pas reposé.
+  différente après, n'est pas retrouvée, donc abandonnée ; un cookie posé par une réponse de redirection ou « non modifié »
+  (304) n'est pas reposé, ni celui d'un script dont le déclencheur dépend d'une requête abandonnée : après refus, un
+  cookie reposé en direct peut donc manquer au rejeu.
   Le rejeu peut donc voir un peu moins que la visite en direct. Peuvent encore varier d'un rejeu à l'autre : ce qui tombe
   juste à la fin de l'observation, un script qui choisit selon la seconde en cours, et l'heure lue dans un Worker (celle
   du rejeu). Sur un ordinateur très chargé, une réponse lente à arriver peut changer l'ordre.
