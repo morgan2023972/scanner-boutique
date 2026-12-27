@@ -117,7 +117,7 @@ def test_SG2_la_ci_installe_chromium_par_factory_toml():
     config = tomllib.loads(lire("factory.toml"))
     assert "python -m playwright install --with-deps chromium" in config["tests"]["installations"]
     assert "playwright" in config["tests"]["dependances_dev"]
-    assert config["scenarios"]["commande"] == ["python", "-m", "exemple", "{entree}", "--json"]  # change en V3.1
+    assert config["scenarios"]["commande"] == ["python", "-m", "scanner_boutique", "--rejouer", "{entree}/visite.har", "--pays", "FR", "--json", "--date", "2026-01-01T00:00:00"]  # V3.1 : visites enregistrées
 
 
 # ---------- documentation : README et CLAUDE.md (partie Produit) ----------

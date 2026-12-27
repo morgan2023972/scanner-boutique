@@ -17,8 +17,9 @@ installations = ["python -m playwright install --with-deps chromium"]
 [scenarios]
 actif = true
 depot = "morgan2023972/scanner-boutique-scenarios-caches"
-commande = ["python", "-m", "exemple", "{entree}", "--json"]
-installation = "pip install ."
+# V3.1 : chaque scénario est une visite enregistrée (entree/visite.har), rejouée hors ligne ; date fixée pour une sortie identique.
+commande = ["python", "-m", "scanner_boutique", "--rejouer", "{entree}/visite.har", "--pays", "FR", "--json", "--date", "2026-01-01T00:00:00"]
+installation = "pip install . && python -m playwright install --with-deps chromium"
 
 [recette]
 prefixe = "tests: ajouter "
