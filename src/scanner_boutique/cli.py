@@ -1,5 +1,5 @@
 """scanner-boutique <url> [--json] [--pays P] [--date D] [--rapport DOSSIER --client C --boutique B]
-                      [--enregistrer F.har | --rejouer F.har]
+                      [--boutique-protegee] [--enregistrer F.har | --rejouer F.har]
 
 Visite la boutique dans Chromium et relève ce qui part vers des tiers avant tout consentement, puis après un refus.
 Codes : 0 rien à signaler ; 1 au moins une trouvaille « tiers » ou un constat ; 2 analyse impossible ou incomplète
@@ -8,6 +8,7 @@ Sortie : texte lisible par défaut, scan.json avec --json. UTF-8, fins de ligne 
 """
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -17,6 +18,9 @@ from scanner_boutique import classement, navigateur, rapport, rejeu
 DELAI_DOCUMENT = 45.0  # secondes pour obtenir domcontentloaded
 DUREE_OBSERVATION = 30.0  # secondes d'observation après domcontentloaded
 ATTENTE_BANDEAU = 5.0  # secondes de recherche du bandeau après l'observation
+# Boutique de développement de l'utilisateur : son mot de passe n'est jamais un argument (historique du terminal).
+VARIABLE_MOT_DE_PASSE = "SCANNER_MOT_DE_PASSE"
+VARIABLE_BOUTIQUE = "SCANNER_BOUTIQUE_DEV"
 
 
 def parser():
@@ -33,6 +37,9 @@ def parser():
                     help="secondes d'observation après domcontentloaded (30)")
     ap.add_argument("--attente-bandeau", type=float, default=ATTENTE_BANDEAU,
                     help="secondes de recherche du bandeau après l'observation (5)")
+    ap.add_argument("--boutique-protegee", action="store_true",
+                    help=f"ouvre SA boutique de développement : hôte dans {VARIABLE_BOUTIQUE}, mot de passe dans "
+                         f"{VARIABLE_MOT_DE_PASSE} (jamais la boutique d'un client)")
     har = ap.add_mutually_exclusive_group()
     har.add_argument("--enregistrer", metavar="FICHIER.har", help="enregistre la visite complète (jamais écrasé)")
     har.add_argument("--rejouer", metavar="FICHIER.har", help="rejoue hors ligne une visite enregistrée")
@@ -63,6 +70,18 @@ def url_valide(url):
         return False
 
 
+def mot_de_passe_pour(url):
+    """(mot de passe, None), ou (None, message) : il ne sert qu'à l'hôte exact de SCANNER_BOUTIQUE_DEV."""
+    hote, mot_de_passe = os.environ.get(VARIABLE_BOUTIQUE, "").strip().lower(), os.environ.get(VARIABLE_MOT_DE_PASSE, "")
+    if not hote:
+        return None, f"boutique de développement absente : définir la variable {VARIABLE_BOUTIQUE}"
+    if urlsplit(url).hostname != hote:
+        return None, f"mot de passe non utilisé : l'adresse n'est pas celle de {VARIABLE_BOUTIQUE}"
+    if not mot_de_passe:
+        return None, f"mot de passe absent : définir la variable {VARIABLE_MOT_DE_PASSE}"
+    return mot_de_passe, None
+
+
 def _oui_non(valeur):
     return "inconnu" if valeur is None else "oui" if valeur else "non"
 
@@ -91,11 +110,14 @@ def _lignes_phase(nom, phase):
 
 def rendre_texte(scan):
     avant, apres = scan["phases"]["avant_consentement"], scan["phases"]["apres_refus"]
-    lignes = _lignes_phase("avant_consentement", avant) + _lignes_bandeau(scan["bandeau"])
+    lignes = ["[acces] boutique protégée, ouverte avec son mot de passe : elle n'est pas en ligne"] \
+        if scan["acces"] == classement.ACCES_MOT_DE_PASSE else []
+    lignes += _lignes_phase("avant_consentement", avant) + _lignes_bandeau(scan["bandeau"])
     lignes += [f"[constat] {c['texte']}" for c in scan["constats"]]
     lignes += _lignes_phase("apres_refus", apres)
     if apres["statut"] == "fait":
-        lignes.append(f"[apres_refus] fait : {sum(scan['resume']['apres_refus'].values())} cookie(s) tiers reposé(s), "
+        reposes = sum(1 for t in apres["trouvailles"] if t["categorie"] == "tiers")
+        lignes.append(f"[apres_refus] fait : {reposes} cookie(s) tiers reposé(s), "
                       f"{len(apres['hotes_contactes'])} hôte(s) contacté(s) pour information")
     compte = scan["resume"]["avant_consentement"]
     cmp_ = len({t["traceur"] for t in avant["trouvailles"] if t["categorie"] == "cmp"})
@@ -124,6 +146,8 @@ def main(argv=None, preparer_contexte=None):
         args = ap.parse_args(argv)
         if args.url is None and not args.rejouer:
             ap.error("l'adresse de la boutique est obligatoire (sauf avec --rejouer)")
+        if args.boutique_protegee and args.rejouer:
+            ap.error("--boutique-protegee ne sert pas avec --rejouer (une visite se rejoue sans mot de passe)")
     except SystemExit as sortie:
         return sortie.code if isinstance(sortie.code, int) else 2
     date = args.date or datetime.now().replace(microsecond=0).isoformat()
@@ -138,6 +162,11 @@ def main(argv=None, preparer_contexte=None):
         return _terminer(args, classement.echec_scan(args.url or "", args.pays, date, str(e)))
     if not url_valide(args.url):
         return _terminer(args, classement.echec_scan(args.url, args.pays, date, "URL invalide"))
+    mot_de_passe = None
+    if args.boutique_protegee:
+        mot_de_passe, message = mot_de_passe_pour(args.url)
+        if message:
+            return _terminer(args, classement.echec_scan(args.url, args.pays, date, message))
     existant = None
     if args.rapport:
         try:
@@ -147,7 +176,8 @@ def main(argv=None, preparer_contexte=None):
     try:
         observation = navigateur.observer(args.url, args.delai, args.observation, preparer_contexte,
                                            pays=args.pays, attente_bandeau=args.attente_bandeau,
-                                           enregistrer=args.enregistrer, rejouer=visite)
+                                           enregistrer=args.enregistrer, rejouer=visite,
+                                           mot_de_passe=mot_de_passe)
     except navigateur.ErreurAcces as e:
         scan = classement.echec_scan(args.url, args.pays, date, str(e))
     else:

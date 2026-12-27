@@ -7,13 +7,18 @@ HAR, ou restée sans réponse à l'enregistrement, est abandonnée. Rien ne part
 """
 import base64
 import json
+import re
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin
 
-CLE = "_scanner_boutique"  # bloc ajouté au HAR : URL saisie et instant du rechargement
+from scanner_boutique.catalogue import COOKIES_ACCES
+
+CLE = "_scanner_boutique"  # bloc ajouté au HAR : URL saisie, instant du rechargement, cookies d'accès (valeur masquée)
+MASQUE = "masque"
+COOKIE_ACCES_LISIBLE = re.compile(r"((?:^|[;,\n])\s*(?:%s)=)[^;,\n]*" % "|".join(sorted(COOKIES_ACCES)))
 # Filet sous l'interception : ni résolution de nom, ni proxy (redirections du navigateur, WebSocket).
 ARGUMENTS_HORS_LIGNE = ["--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-server"]
 REDIRECTIONS = (301, 302, 303, 307, 308)
@@ -38,14 +43,37 @@ def verifier_destination(chemin):
         raise ErreurHar(f"enregistrement impossible : le dossier {chemin.parent} n'existe pas")
 
 
-def completer(chemin, url, rechargement):
-    """Ajoute au HAR écrit par Playwright l'URL saisie et l'instant du rechargement (datetime UTC, ou None)."""
+def _masquer(har):
+    """Masque la valeur des cookies d'accès : elle ouvre la boutique protégée à qui lit le fichier."""
+    for entree in har["log"]["entries"]:
+        for message in (entree["request"], entree["response"]):
+            for entete in message.get("headers", []):
+                if entete["name"].lower() in ("cookie", "set-cookie"):
+                    entete["value"] = COOKIE_ACCES_LISIBLE.sub(r"\g<1>" + MASQUE, entete["value"])
+            for cookie in message.get("cookies", []):
+                if cookie["name"] in COOKIES_ACCES:
+                    cookie["value"] = MASQUE
+
+
+def completer(chemin, url, rechargement, cookies_acces=()):
+    """Ajoute au HAR écrit par Playwright l'URL saisie et l'instant du rechargement (datetime UTC, ou None).
+
+    `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. Si le masquage
+    échoue, le fichier est supprimé.
+    """
     chemin = Path(chemin)
     try:
         har = json.loads(chemin.read_bytes().decode("utf-8"))
         har["log"][CLE] = {"url": url, "rechargement": rechargement.isoformat() if rechargement else None}
+        if cookies_acces:
+            _masquer(har)
+            har["log"][CLE]["cookies_acces"] = [
+                {"name": c["name"], "value": MASQUE, "domain": c["domain"], "path": c["path"],
+                 "httpOnly": bool(c.get("httpOnly"))} for c in cookies_acces]
         chemin.write_bytes((json.dumps(har, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
     except (OSError, ValueError, KeyError, TypeError) as e:
+        if cookies_acces:
+            chemin.unlink(missing_ok=True)
         raise ErreurHar(f"enregistrement impossible : {e}") from None
 
 
@@ -81,13 +109,16 @@ def lire(chemin):
         infos = log.get(CLE) or {}
         url = infos.get("url") or (entrees[0][1]["url"] if entrees else "")
         rechargement = _instant(infos["rechargement"]) if infos.get("rechargement") else None
+        cookies_acces = [{**{cle: str(c[cle]) for cle in ("name", "value", "domain", "path")},
+                          "httpOnly": bool(c.get("httpOnly"))}
+                         for c in infos.get("cookies_acces") or []]
     except OSError as e:
         raise ErreurHar(f"HAR illisible : {chemin} ({e.strerror or e})") from None
     except (ValueError, KeyError, TypeError, AttributeError):
         raise ErreurHar(f"HAR invalide : {chemin} n'est pas une visite enregistrée") from None
     if not entrees or not isinstance(url, str):
         raise ErreurHar(f"HAR invalide : {chemin} ne contient aucune requête")
-    return Rejeu(url, entrees, rechargement)
+    return Rejeu(url, entrees, rechargement, cookies_acces)
 
 
 # ---------- rejeu ----------
@@ -110,8 +141,8 @@ def decaler_expiration(set_cookie, instant, maintenant):
 
 
 class Rejeu:
-    def __init__(self, url, entrees, rechargement=None):
-        self.url = url
+    def __init__(self, url, entrees, rechargement=None, cookies_acces=()):
+        self.url, self.cookies_acces = url, cookies_acces
         self._phases = [{}, {}]
         for cle, reponse in entrees:
             apres = rechargement is not None and reponse["instant"] >= rechargement
@@ -126,7 +157,8 @@ class Rejeu:
 
     def _suivante(self, methode, url):
         cle = (methode, _sans_fragment(url))
-        for phase in (self._phase, 1 - self._phase):
+        # Après le rechargement, une réponse d'avant peut servir (cache) ; avant, jamais une réponse d'après le refus.
+        for phase in range(self._phase, -1, -1):
             reponses = self._phases[phase].get(cle)
             if reponses:
                 rang = self._rangs.get((phase, cle), 0)
@@ -138,7 +170,7 @@ class Rejeu:
         """« Non modifié » renvoie au cache, absent du rejeu : on sert la réponse complète connue de cette URL."""
         if reponse["statut"] != 304:
             return reponse
-        toutes = self._phases[0].get(cle, []) + self._phases[1].get(cle, [])
+        toutes = [r for phase in self._phases[:self._phase + 1] for r in phase.get(cle, [])]
         return next((r for r in toutes if r["statut"] == 200), {**reponse, "statut": 200})
 
     def arrivee(self, url):

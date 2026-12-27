@@ -1,5 +1,5 @@
 """Catalogues : hôtes et cookies de traceurs, hôtes et cookies de Shopify, CDN publics, CMP (hôtes, cookies de choix,
-bandeaux), libellés des boutons de refus et d'acceptation, marqueurs anti-robot.
+bandeaux et leurs boutons), libellés des boutons de refus et d'acceptation, marqueurs anti-robot.
 
 Une clé d'hôte est un suffixe de domaine, en minuscules : `facebook.com` couvre `www.facebook.com`, jamais
 `notfacebook.com` ni `facebook.com.evil.example`. Les sources de chaque traceur et de chaque CMP sont dans le
@@ -48,6 +48,10 @@ HOTES_SHOPIFY = ("shopify.com", "shopifycloud.com", "shopifysvc.com", "shopifycd
 COOKIES_SHOPIFY = frozenset({"cart", "cart_currency", "localization", "_tracking_consent"})
 COOKIES_SHOPIFY_PREFIXES = ("_shopify_", "_shop_app_")
 
+# Cookies qui ouvrent une boutique protégée une fois le mot de passe accepté. Le code de Shopify CLI
+# (packages/theme/src/cli/utilities/theme-environment/storefront-session.ts, lu le 27/12/2026) gère les deux noms.
+COOKIES_ACCES = frozenset({"storefront_digest", "_shopify_essential"})
+
 # Bibliothèques servies par un CDN public : listées pour information (l'adresse IP part quand même).
 CDN_PUBLICS = {
     "code.jquery.com": "jQuery",
@@ -85,13 +89,19 @@ BANDEAUX = {
     "onetrust-banner-sdk": "onetrust",
     "pandectes-banner": "pandectes",
     "CybotCookiebotDialog": "cookiebot",
+    "shopify-pc__banner": "shopify_natif",
 }
+
+# id exact d'un bouton de bandeau : reconnu quelle que soit la langue de la boutique.
+BOUTONS_REFUS = frozenset({"shopify-pc__banner__btn-decline"})
+BOUTONS_ACCEPTATION = frozenset({"shopify-pc__banner__btn-accept"})
 
 # Libellés comparés au texte ENTIER d'un bouton, une fois normalisé (normaliser_libelle).
 LIBELLES_REFUS = frozenset({
     "refuser", "tout refuser", "refuser tout", "je refuse", "refuser les cookies", "refuser tous les cookies",
-    "refuser et continuer", "continuer sans accepter", "rejeter", "tout rejeter", "rejeter tout",
-    "cookies nécessaires uniquement", "uniquement les cookies nécessaires",
+    "refuser tous", "refuser et continuer", "continuer sans accepter", "rejeter", "tout rejeter", "rejeter tout",
+    "rejeter tous les cookies", "cookies nécessaires uniquement", "nécessaires uniquement",
+    "uniquement les cookies nécessaires", "utiliser uniquement les cookies nécessaires",
     "reject", "reject all", "reject cookies", "reject all cookies", "decline", "decline all", "decline cookies",
     "deny", "deny all", "refuse", "refuse all", "continue without accepting",
     "necessary cookies only", "only necessary cookies", "use necessary cookies only",
@@ -146,6 +156,14 @@ def est_libelle_acceptation(texte):
     return normaliser_libelle(texte) in LIBELLES_ACCEPTATION
 
 
+def est_bouton_refus(id_, texte):
+    return id_ in BOUTONS_REFUS or est_libelle_refus(texte)
+
+
+def est_bouton_acceptation(id_, texte):
+    return id_ in BOUTONS_ACCEPTATION or est_libelle_acceptation(texte)
+
+
 def cdn_pour_hote(hote):
     return _par_suffixe(hote, CDN_PUBLICS)
 
@@ -164,7 +182,7 @@ def traceur_pour_cookie(nom):
 
 
 def est_cookie_shopify(nom):
-    return nom in COOKIES_SHOPIFY or nom.startswith(COOKIES_SHOPIFY_PREFIXES)
+    return nom in COOKIES_SHOPIFY or nom in COOKIES_ACCES or nom.startswith(COOKIES_SHOPIFY_PREFIXES)
 
 
 def noms_traceurs():

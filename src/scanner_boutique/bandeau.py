@@ -2,7 +2,8 @@
 
 Le relevé (JavaScript, sans rien modifier dans la page) descend dans les racines fantômes ouvertes. Le jugement est en
 Python, sans navigateur : un bandeau est un conteneur de CMP connu (id exact) dont un contenu est visible, ou à défaut
-un bouton visible dont le texte entier est un libellé de refus ou d'acceptation. Un mot « banner » ou « cookie » dans une
+un bouton visible dont le texte entier est un libellé de refus ou d'acceptation. Les boutons du bandeau natif de Shopify
+sont reconnus à leur id, dans toutes les langues. Un mot « banner » ou « cookie » dans une
 classe ou un texte ne fait jamais un bandeau.
 """
 import time
@@ -32,7 +33,7 @@ RELEVER = """(ids) => {
         const texte = el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '');
         if (texte.trim() !== '' && texte.length <= 80) {
           boutons.push(el);
-          infos.push({texte: texte, visible: visible(el), conteneur: ici});
+          infos.push({id: el.id, texte: texte, visible: visible(el), conteneur: ici});
         }
       }
       if (el.shadowRoot) parcourir(el.shadowRoot, ici);
@@ -60,9 +61,9 @@ def juger(releves):
         for j, bouton in enumerate(releve["boutons"]):
             if not bouton["visible"]:
                 continue
-            if catalogue.est_libelle_refus(bouton["texte"]):
+            if catalogue.est_bouton_refus(bouton["id"], bouton["texte"]):
                 refus.append((bouton["conteneur"] is None, i, j))  # d'abord un bouton du bandeau identifié
-            elif catalogue.est_libelle_acceptation(bouton["texte"]):
+            elif catalogue.est_bouton_acceptation(bouton["id"], bouton["texte"]):
                 accepte = True
     if type_ is None and not refus and not accepte:
         return Bandeau(), None

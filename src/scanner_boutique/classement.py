@@ -1,4 +1,4 @@
-"""Classement d'une observation en scan.json (V3.1) : fonctions pures, sans navigateur.
+"""Classement d'une observation en scan.json (V3.1b) : fonctions pures, sans navigateur.
 
 Phase `avant_consentement` : chaque hôte tiers contacté et chaque cookie posé donne une trouvaille, classée par
 catalogue. Phase `apres_refus` : seuls les cookies reposés après « refuser, effacer, recharger » sont des trouvailles, les
@@ -17,6 +17,7 @@ REFUS = "accès refusé par la boutique"
 PROTEGEE = "boutique protégée"
 INCONNU = "tiers non identifié"
 STATUTS_REFUS = (401, 403, 429)
+ACCES_PUBLIC, ACCES_MOT_DE_PASSE = "public", "mot_de_passe"
 
 SANS_BANDEAU = "aucun bandeau détecté depuis la localisation déclarée"
 SANS_REFUS = "refus absent du premier niveau"
@@ -30,7 +31,7 @@ class Observation:
     """Ce que le navigateur a relevé : réponse du document, requêtes du contexte, cookies, région Shopify, bandeau.
 
     `apres` est l'observation faite après « refuser, effacer, recharger » ; `echec_refus` dit pourquoi elle manque alors
-    qu'un refus était visible.
+    qu'un refus était visible. `acces` dit comment la boutique a été ouverte.
     """
     statut: int | None = 200
     url_finale: str | None = None
@@ -43,6 +44,11 @@ class Observation:
     bandeau: Bandeau = field(default_factory=Bandeau)
     apres: Observation | None = None
     echec_refus: str = ""
+    acces: str = ACCES_PUBLIC
+
+
+def est_page_mot_de_passe(url):
+    return urlsplit(url or "").path.rstrip("/") == "/password"
 
 
 def verifier_acces(observation):
@@ -54,7 +60,7 @@ def verifier_acces(observation):
     titre = (observation.titre or "").lower()
     if any(marqueur in titre for marqueur in catalogue.MARQUEURS_ANTIROBOT):
         return REFUS
-    if observation.url_finale and urlsplit(observation.url_finale).path.rstrip("/") == "/password":
+    if est_page_mot_de_passe(observation.url_finale):
         return PROTEGEE
     return None
 
@@ -159,9 +165,15 @@ def _phase_avant(observation, boutique):
     return _phase(_trouvailles_requetes(par_hote, boutique) + trouvailles, par_hote, shopify, autres)
 
 
+def cookies_gardes(acces):
+    """Noms gardés par l'effacement : le choix du visiteur, et l'accès si la boutique a été ouverte par mot de passe."""
+    return catalogue.COOKIES_DE_CHOIX | (catalogue.COOKIES_ACCES if acces == ACCES_MOT_DE_PASSE else frozenset())
+
+
 def _phase_apres(observation, boutique):
-    """Cookies reposés après l'effacement : ceux du choix, gardés par le protocole, n'en sont pas."""
-    reposes = [c for c in observation.cookies if c["name"] not in catalogue.COOKIES_DE_CHOIX]
+    """Cookies reposés après l'effacement : ceux que le protocole garde n'en sont pas."""
+    gardes = cookies_gardes(observation.acces)
+    reposes = [c for c in observation.cookies if c["name"] not in gardes]
     trouvailles, shopify, autres = _classer_cookies(reposes, boutique)
     return _phase(trouvailles, _urls_par_hote(observation.requetes), shopify, autres)
 
@@ -171,12 +183,11 @@ def _impossible(raison):
 
 
 def _compter(phase):
-    """Trouvailles « tiers » d'une phase : nommées par le catalogue ou à identifier. None si la phase n'a pas été faite."""
+    """Traceurs distincts nommés par le catalogue, et trouvailles à identifier. None si la phase n'a pas été faite."""
     if phase["statut"] != "fait":
         return None
-    tiers = [t for t in phase["trouvailles"] if t["categorie"] == "tiers"]
-    inconnus = sum(1 for t in tiers if t["traceur"] == INCONNU)
-    return {"traceurs_reconnus": len(tiers) - inconnus, "tiers_a_identifier": inconnus}
+    noms = [t["traceur"] for t in phase["trouvailles"] if t["categorie"] == "tiers"]
+    return {"traceurs_reconnus": len(set(noms) - {INCONNU}), "tiers_a_identifier": noms.count(INCONNU)}
 
 
 def _bandeau(statut, demande, bandeau=None, raison=None):
@@ -190,11 +201,12 @@ def _bandeau(statut, demande, bandeau=None, raison=None):
     return donnees
 
 
-def _cadre(url, pays, date, plateforme, region, bandeau, constats, avant, apres, erreurs):
+def _cadre(url, pays, date, acces, plateforme, region, bandeau, constats, avant, apres, erreurs):
     return {
         "url": url,
         "pays": pays,
         "date": date,
+        "acces": acces,
         "plateforme": plateforme,
         "region_mesuree": region,
         "bandeau": bandeau,
@@ -211,7 +223,7 @@ def echec_scan(url, pays, date, message):
     """Scan d'une analyse impossible : aucune trouvaille inventée, code 2."""
     avant = {"statut": "echec", "trouvailles": [], "hotes_contactes": [], "cookies_shopify": [],
              "cookies_autres": []}
-    return _cadre(url, pays, date, "", "", _bandeau("impossible", None, raison=message), [], avant,
+    return _cadre(url, pays, date, None, "", "", _bandeau("impossible", None, raison=message), [], avant,
                   _impossible(message), [message])
 
 
@@ -241,5 +253,5 @@ def construire_scan(url, pays, date, observation):
             apres = _impossible(observation.echec_refus)
         else:
             apres = _phase_apres(observation.apres, boutique)
-    return _cadre(url, pays, date, "shopify" if observation.shopify else "inconnue", region, releve, constats, avant,
-                  apres, erreurs)
+    return _cadre(url, pays, date, observation.acces, "shopify" if observation.shopify else "inconnue", region, releve,
+                  constats, avant, apres, erreurs)
