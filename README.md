@@ -430,8 +430,10 @@ Aucun test ne touche le réseau.
 - `scripts/lire_page.py` ne lit pas les pages derrière une connexion, et un 401/403 reste un échec.
 - Les scénarios comparent le JSON à l'identique : un produit dont la sortie n'est pas déterministe échoue.
 - **Scanner de boutique** : Playwright est la seule dépendance d'exécution, une exception à la règle
-  « bibliothèque standard uniquement » (le test `test_U1` du kit exige exactement cette dépendance). La commande des
-  scénarios cachés vise encore le témoin `exemple` ; elle changera avec les premières visites enregistrées (HAR). L'inventaire des pixels est prévu en V3.2
+  « bibliothèque standard uniquement » (le test `test_U1` du kit exige exactement cette dépendance). Les scénarios
+  cachés sont des visites enregistrées depuis la France le 27/12/2026 et rejouées hors ligne (`--rejouer`, date fixe) :
+  ils figent ce que le scanner voit de ces visites, pas l'état actuel des boutiques. Le code du témoin `exemple` reste
+  jusqu'au Kit 1.1. L'inventaire des pixels est prévu en V3.2
   (`sans_objet` dans `scan.json`).
 - **Bandeau** : un bandeau dont ni l'id ni aucun libellé de bouton n'est dans les listes n'est pas vu ; à l'inverse, un bouton
   « Accepter » sans rapport avec les cookies (conditions, âge) peut passer pour un bandeau `inconnu`, d'où « à vérifier ».
