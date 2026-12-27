@@ -2,16 +2,16 @@
 
 Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** une
 boutique dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
-**bandeau**, puis phase **après refus**. Sortie texte et JSON, écriture dans un dossier de rapport commun avec
-l'analyseur, enregistrement et rejeu hors ligne d'une visite. Le bandeau natif de Shopify arrive en V3.1b, l'inventaire
-des pixels Shopify en V3.2.
+**bandeau** (natif de Shopify compris), puis phase **après refus**. Sortie texte et JSON, écriture dans un dossier de
+rapport commun avec l'analyseur, enregistrement et rejeu hors ligne d'une visite. L'inventaire des pixels Shopify arrive
+en V3.2.
 
 ## Utilisation
 
 ```
 scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation S]
                        [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
-                       [--enregistrer FICHIER.har | --rejouer FICHIER.har]
+                       [--boutique-protegee] [--enregistrer FICHIER.har | --rejouer FICHIER.har]
 ```
 
 Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; installé : `pip install .` puis
@@ -36,7 +36,8 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
 Le bandeau est cherché après l'observation, puis pendant `--attente-bandeau` (5 s par défaut), dans tous les cadres et les
 racines fantômes ouvertes. C'est soit un conteneur de CMP connu (id exact) dont un contenu est visible, soit un bouton
 visible dont le texte **entier** est un libellé de refus ou d'acceptation des listes fermées de `catalogue.py` (casse,
-espaces et flèche finale ignorés) : le `type` est alors `inconnu`. Le mot « banner » ou « cookie » ne suffit jamais. Un
+espaces et flèche finale ignorés) : le `type` est alors `inconnu`. Les boutons du bandeau natif de Shopify sont reconnus à
+leur id, quelle que soit la langue de la boutique. Le mot « banner » ou « cookie » ne suffit jamais. Un
 refus présent mais caché ne compte pas comme un refus au premier niveau.
 
 ### Après le refus : refuser, effacer, recharger
@@ -46,6 +47,32 @@ Si un refus est visible : clic, effacement de tous les cookies sauf ceux du choi
 observation de même durée. Un cookie de traceur **reposé** est une trouvaille de la phase `apres_refus` (code 1). Les hôtes
 encore contactés sont listés pour information, sans code 1. Si le bandeau revient avec son refus, la boutique a oublié
 le choix (cookie d'une CMP inconnue, effacé avec le reste) : la phase est `impossible`, code 2, jamais une accusation.
+
+### Sa boutique de développement, protégée par mot de passe
+
+Shopify impose un mot de passe aux boutiques de développement. `--boutique-protegee` permet de visiter **la sienne**.
+**Règle : ne jamais demander son mot de passe à un client.** Une boutique cliente se visite en ligne, sans cette option ;
+tant qu'elle est protégée, on analyse son thème et la visite attend la mise en ligne.
+
+L'hôte et le mot de passe viennent de deux variables d'environnement, jamais d'un argument. Dans PowerShell, `Read-Host`
+demande le mot de passe sans le laisser dans l'historique des commandes (il s'affiche pendant la saisie) :
+
+```powershell
+$env:SCANNER_BOUTIQUE_DEV = "ma-boutique-dev.myshopify.com"
+$env:SCANNER_MOT_DE_PASSE = Read-Host "Mot de passe de ma boutique de développement"
+scanner-boutique https://ma-boutique-dev.myshopify.com/ --boutique-protegee --pays FR
+Remove-Item Env:SCANNER_MOT_DE_PASSE
+```
+
+- L'adresse saisie doit avoir **exactement** l'hôte de `SCANNER_BOUTIQUE_DEV` ; sinon code 2, sans navigateur. Sans l'option, les
+  variables ne font rien. Si la boutique n'est pas protégée, l'option ne change rien.
+- La page de mot de passe est remplie une seule fois, dans un contexte de navigateur à part, jamais enregistré. La visite
+  part ensuite d'un contexte neuf qui ne reçoit que le cookie d'accès (`_shopify_essential`, `storefront_digest`). Ce cookie
+  survit à l'effacement après refus et ne compte pas comme reposé.
+- Le mot de passe n'est écrit ni dans le HAR, ni dans `scan.json`, ni dans les messages. La valeur du cookie d'accès, qui ouvre
+  la boutique, est masquée dans le HAR ; il se rejoue sans mot de passe.
+- `"acces"` vaut `mot_de_passe` dans `scan.json`, et une ligne `[acces]` le dit en sortie texte : cette boutique n'est pas en ligne.
+- Mot de passe absent, faux, formulaire introuvable, trop d'essais ou accès perdu : code 2, avec un message pour chaque cas.
 
 ### Enregistrer et rejouer
 
@@ -63,13 +90,14 @@ le contenu de la visite : le garder dans un endroit privé.**
 |---|---|
 | 0 | rien à signaler |
 | 1 | au moins une trouvaille de catégorie `tiers`, dans l'une des deux phases, ou un constat |
-| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`), rapport ou HAR inutilisable, région mesurée hors du pays déclaré, clic de refus ou rechargement en échec, choix non conservé. Dans les quatre derniers cas, les trouvailles d'avant consentement restent affichées |
+| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`) ou mot de passe inutilisable, rapport ou HAR inutilisable, région mesurée hors du pays déclaré, clic de refus ou rechargement en échec, choix non conservé. Dans les quatre derniers cas, les trouvailles d'avant consentement restent affichées |
 
-### scan.json (V3.1)
+### scan.json (V3.1b)
 
 ```json
 {
-  "url": "https://exemple.fr/", "pays": "FR", "date": "2026-12-22T10:00:00", "plateforme": "shopify",
+  "url": "https://exemple.fr/", "pays": "FR", "date": "2026-12-22T10:00:00", "acces": "public",
+  "plateforme": "shopify",
   "region_mesuree": "FRIDF",
   "bandeau": {"statut": "fait", "detecte": true, "type": "onetrust", "refus_premier_niveau": true,
               "demande_par_shopify": true},
@@ -97,7 +125,7 @@ le contenu de la visite : le garder dans un endroit privé.**
   },
   "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
   "resume": {
-    "avant_consentement": {"traceurs_reconnus": 2, "tiers_a_identifier": 0},
+    "avant_consentement": {"traceurs_reconnus": 1, "tiers_a_identifier": 0},
     "apres_refus": {"traceurs_reconnus": 1, "tiers_a_identifier": 0}
   },
   "erreurs": [],
@@ -111,11 +139,13 @@ le contenu de la visite : le garder dans un endroit privé.**
   domaine) ; `hotes_contactes` triés. Les cookies propres à Shopify vont dans `cookies_shopify`, sans code 1 ; un cookie
   inconnu sur le domaine de la boutique va dans `cookies_autres` (affiché en sortie texte, sans code 1) ; un cookie
   inconnu sur un domaine tiers est un `tiers` « tiers non identifié ».
-- `bandeau.type` : `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
+- `acces` : `public`, `mot_de_passe` (voir plus haut), ou `null` si la boutique n'a pas pu être visitée.
+- `bandeau.type` : `shopify_natif`, `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
   `Shopify.customerPrivacy.shouldShowBanner()`, `null` si elle n'est pas disponible.
 - `constats` : `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
   demande pas de bandeau, aucun n'est affiché, et des tiers se chargent), chacun `{"code": ..., "texte": ...}`.
-- `resume` compte les trouvailles `tiers` : `traceurs_reconnus` (nommés par le catalogue) et `tiers_a_identifier`. Une phase
+- `resume` : `traceurs_reconnus` compte les traceurs distincts nommés par le catalogue (Meta Pixel vu par un cookie et une
+  requête = 1) ; `tiers_a_identifier` compte les trouvailles sans nom. Une phase
   non mesurée vaut `null`, jamais 0. Un cookie de choix est une trouvaille `cmp` ; le résumé texte compte des CMP distinctes.
 - `apres_refus` et `bandeau` valent `{"statut": "impossible", "raison": ...}` quand ils n'ont pas pu être mesurés (aucun bandeau, pas de
   refus visible, région, échec).
@@ -164,6 +194,7 @@ Le catalogue est dans `src/scanner_boutique/catalogue.py`.
 | OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn ; https://my.onetrust.com/articles/en_US/Knowledge/UUID-2dc719a8-4be5-8d16-1dc8-c7b4147b88e0 ; https://developer.onetrust.com/onetrust/docs/common-custom-css | aucune ; aucune ; 2025-12-15 | `cdn.cookielaw.org`, `*onetrust.com` ; cookies `OptanonConsent`, `OptanonAlertBoxClosed` ; bandeau `onetrust-banner-sdk` |
 | Cookiebot | https://support.cookiebot.com/hc/en-us/articles/360018907220-What-is-Content-Security-Protocol ; https://support.cookiebot.com/hc/en-us/articles/360003782654-Logging-and-demonstration-of-user-consents ; https://support.cookiebot.com/hc/en-us/articles/360003922714-Overriding-styles-for-the-cookie-banner-with-an-external-stylesheet | non lue ; 2023-03-08 ; 2025-03-14 | `consent.cookiebot.com`, `consentcdn.cookiebot.com` ; cookie `CookieConsent` ; bandeau `CybotCookiebotDialog` |
 | Pandectes | https://help.pandectes.io/en/article/logging-and-demonstration-of-user-consents-1s3wdys/ ; https://help.pandectes.io/en/article/custom-styling-with-css-legacy-banner-1qt8dtl/ | 15/10/2025 ; 05/10/2026 | cookie `_pandectes_gdpr` ; bandeau `pandectes-banner` (« Legacy Banner ») |
+| Bandeau natif Shopify | aucune page officielle ne donne ces ids : relevé du 27/12/2026 sur une boutique de développement | 27/12/2026 | bandeau `shopify-pc__banner` ; boutons `shopify-pc__banner__btn-decline`, `shopify-pc__banner__btn-accept` |
 | Didomi | https://developers.didomi.io/cmp/web-sdk/getting-started | aucune | `sdk.privacy-center.org`, `api.privacy-center.org` |
 | Usercentrics | https://support.usercentrics.com/hc/en-us/articles/17328859437852-Which-Usercentrics-domains-do-I-need-to-define-if-I-use-Content-Security-Policy-CSP | 2026-08-11 | `app.usercentrics.eu`, `*.usercentrics.eu` |
 | iubenda | https://www.iubenda.com/en/help/12260 | 2026-11-30 | `cdn.iubenda.com`, `*.iubenda.com` |
@@ -175,6 +206,10 @@ avec `lire_page.py`. `shouldShowBanner()` et `getRegion()` : https://shopify.dev
 Cookies propres à Shopify : https://www.shopify.com/legal/cookies (« Last updated: December 14, 2026 ») confirme `cart`,
 `cart_currency`, `localization` et les familles `_shopify_*` et `_shop_app_*`. `_tracking_consent` vient du critère SB5 ;
 la page ne le cite pas.
+
+Cookies d'accès à une boutique protégée, `_shopify_essential` et `storefront_digest` : le code de Shopify CLI
+(https://github.com/Shopify/cli, `packages/theme/src/cli/utilities/theme-environment/storefront-session.ts`, lu le 27/12/2026)
+gère les deux noms. Formulaire de mot de passe : https://shopify.dev/docs/api/liquid/tags/form (`storefront_password`).
 
 **Dans le catalogue sans confirmation par la page lue** (le critère d'acceptation les impose ou l'usage les justifie) :
 les cookies `_uetvid` et `_uetsid` (Microsoft Ads) et l'hôte `analytics.tiktok.com` (TikTok Pixel).
@@ -382,16 +417,21 @@ Aucun test ne touche le réseau.
 - Les scénarios comparent le JSON à l'identique : un produit dont la sortie n'est pas déterministe échoue.
 - **Scanner de boutique** : Playwright est la seule dépendance d'exécution, une exception à la règle
   « bibliothèque standard uniquement » (le test `test_U1` du kit exige exactement cette dépendance). La commande des
-  scénarios cachés vise encore le témoin `exemple` ; elle change en V3.1b (HAR). L'inventaire des pixels est prévu en V3.2
+  scénarios cachés vise encore le témoin `exemple` ; elle changera avec les premières visites enregistrées (HAR). L'inventaire des pixels est prévu en V3.2
   (`sans_objet` dans `scan.json`).
 - **Bandeau** : un bandeau dont ni l'id ni aucun libellé de bouton n'est dans les listes n'est pas vu ; à l'inverse, un bouton
   « Accepter » sans rapport avec les cookies (conditions, âge) peut passer pour un bandeau `inconnu`, d'où « à vérifier ».
-  Un bouton fait d'un simple `div` et une racine fantôme fermée ne sont pas vus. Le bandeau natif de Shopify, celui de
+  Un bouton fait d'un simple `div` et une racine fantôme fermée ne sont pas vus. Le bandeau de
   Didomi (sa documentation donne l'id de tout son module, pas du bandeau) et la nouvelle version de Pandectes
   (`pandectes-cmp`) sortent `inconnu`. Un refus au second niveau (« Je choisis », puis « Refuser ») n'est pas tenté.
 - **Après refus** : pas de phase « accepter ». Seuls les cookies sont effacés, pas le stockage local : un traceur qui y garde
   son identifiant peut reposer son cookie, ce qui reste un cookie reposé. Une CMP hors liste qui garde son choix dans un
-  cookie donne `impossible`. `_shopify_cmp` et `_tracking_consent` viennent du critère SD : la page Shopify lue ne les cite pas.
+  cookie donne `impossible`. `_tracking_consent` vient du critère SD : la page Shopify des cookies ne le cite pas (elle cite
+  `_shopify_cmp`).
+- **Bandeau natif de Shopify et boutique de développement** : éprouvés sur des boutiques factices seulement. Restent à vérifier
+  sur une vraie boutique de développement le maintien du choix après effacement et le nom du cookie d'accès
+  (`_shopify_essential` ou `storefront_digest`) ; si Shopify en change, le scan s'arrête en code 2. Une page de mot de passe
+  avec captcha donne aussi le code 2. Le journal de débogage de Playwright (variable `DEBUG`) peut montrer le mot de passe.
 - **Rejeu d'un HAR** : une adresse qui contient une valeur tirée au hasard ou l'heure n'est pas dans le fichier, donc abandonnée ;
   un cookie posé par une réponse de redirection n'est pas reposé ; le rejeu peut donc voir un peu moins que la visite
   en direct, mais toujours la même chose. L'heure des scripts est celle du rejeu.
