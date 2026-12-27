@@ -1,0 +1,17 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {
+      "fichier": "../protegee/index.html"
+    },
+    "https://exemple.test/password": {
+      "fichier": "password.html",
+      "entetes": {
+        "set-cookie": "_shopify_essential=ferme; Path=/"
+      }
+    }
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js"
+  ]
+}

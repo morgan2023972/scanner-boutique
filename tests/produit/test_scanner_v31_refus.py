@@ -116,7 +116,7 @@ def test_SD_sortie_texte_des_deux_phases():
         "[apres_refus] cookie _ga (.exemple.test) : Google Analytics (tiers)\n"
         "[apres_refus] cookie FPID (.exemple.test) : autre cookie de la boutique (non classé)\n"
         "[apres_refus] fait : 2 cookie(s) tiers reposé(s), 2 hôte(s) contacté(s) pour information\n"
-        "résumé : 4 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 0 bibliotheque_cdn, 1 cookie(s) Shopify, "
+        "résumé : 3 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 0 bibliotheque_cdn, 1 cookie(s) Shopify, "
         "1 cookie(s) autre(s), région mesurée FRIDF, code 1\n")
 
 

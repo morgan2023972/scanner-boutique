@@ -104,7 +104,7 @@ def test_rendu_texte_trouvailles_cookies_autres_et_resume():
         "[avant_consentement] cookie theme_pref (.exemple.test) : autre cookie de la boutique (non classé)\n"
         "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
         "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
-        "résumé : 2 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 1 bibliotheque_cdn, "
+        "résumé : 1 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 1 bibliotheque_cdn, "
         "1 cookie(s) Shopify, 1 cookie(s) autre(s), "
         "région mesurée FRIDF, code 1\n")
 

@@ -30,7 +30,8 @@ def main(argv):
         code = cli.main([routeur.url, *argv[i + 1:]], preparer_contexte=routeur.installer)
     finally:
         Path(options.journal).write_bytes(json.dumps(
-            {"demandes": routeur.demandes, "non_prevues": routeur.non_prevues, "installe": routeur.installe},
+            {"demandes": routeur.demandes, "non_prevues": routeur.non_prevues, "envois": routeur.envois,
+             "installe": routeur.installe},
             ensure_ascii=False).encode("utf-8"))
     return code
 

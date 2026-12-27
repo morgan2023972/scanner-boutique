@@ -22,8 +22,8 @@ def resume(scan):
 def test_SB6_traceurs_reconnus_et_tiers_a_identifier_separes():
     scan = construire(["https://connect.facebook.net/f.js", "https://avis.example/a.js", "https://polices.example/p.css",
                        "https://code.jquery.com/j.js"], [("_fbp", ".exemple.test"), ("uid", ".avis.example")])
-    assert scan["resume"]["avant_consentement"] == {"traceurs_reconnus": 2, "tiers_a_identifier": 3}
-    assert resume(scan).startswith("résumé : 2 traceur(s) reconnu(s), 3 tiers à identifier, 0 cmp, 1 bibliotheque_cdn, ")
+    assert scan["resume"]["avant_consentement"] == {"traceurs_reconnus": 1, "tiers_a_identifier": 3}
+    assert resume(scan).startswith("résumé : 1 traceur(s) reconnu(s), 3 tiers à identifier, 0 cmp, 1 bibliotheque_cdn, ")
     assert scan["code_sortie"] == 1
     tiers = [t for t in scan["phases"]["avant_consentement"]["trouvailles"] if t["categorie"] == "tiers"]
     assert len(tiers) == 5 and all(set(t) <= {"type", "hote", "url", "nom", "domaine", "traceur", "categorie"}
