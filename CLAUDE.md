@@ -46,9 +46,9 @@ Deux parties : la section **Noyau** vient du kit factory et ne se modifie jamais
 
 ## Produit
 
-`scanner-boutique` : visite une boutique dans Chromium (Playwright) et relève ce qui part vers des tiers (requêtes
-et cookies) avant tout consentement, puis après un refus (« refuser, effacer, recharger »). Sortie texte ou JSON
-(`scan.json`), rapport `rapport-v1` commun avec l'analyseur de thème, visites enregistrées (`--enregistrer`) et
+`scanner-boutique` : visite quatre pages d'une boutique (accueil, collection, fiche produit, panier vide) dans Chromium
+(Playwright) et relève ce qui part vers des tiers (requêtes et cookies) avant tout consentement, puis
+après un refus (« refuser, effacer, recharger »). Sortie texte ou JSON (`scan.json`), rapport `rapport-v1` commun avec l'analyseur de thème, visites enregistrées (`--enregistrer`) et
 rejouées hors ligne à l'identique (`--rejouer`). V3.1 : bandeaux connus et bandeau natif Shopify ; l'inventaire des
 pixels Shopify vient en V3.2.
 
@@ -64,10 +64,13 @@ pixels Shopify vient en V3.2.
   pytest en dépendance de dev.
 - Aucun test n'accède au réseau : chaque test intercepte toutes les requêtes du contexte (`context.route("**/*")`) sur
   une boutique factice de `tests/fixtures/boutiques/` ; une requête non prévue fait échouer le test.
-- Pas de contournement d'un anti-robot (ni faux agent utilisateur, ni captcha) ; une seule visite, sans nouvelle tentative ; un seul rechargement, après un refus.
+- Pas de contournement d'un anti-robot (ni faux agent utilisateur, ni captcha) ; une seule visite, sans nouvelle tentative ;
+  après un refus, un rechargement de l'accueil, puis la collection, la fiche produit et le panier, chacune ouverte une fois.
+  Pour refuser, la page du bandeau est rouverte une fois ; rien n'y est relevé. Le seul clic est celui du refus.
 - `--boutique-protegee` sert uniquement à la boutique de développement de l'utilisateur : ne jamais demander son
   mot de passe à un client.
-- On attend `domcontentloaded` (jamais `load`), puis une observation de 30 s ; document prêt en 45 s au plus.
+- On attend `domcontentloaded` (jamais `load`), puis une observation de 30 s (accueil, fiche) ou de 15 s
+  (collection, panier) ; document prêt en 45 s au plus.
 - Sortie déterministe : trouvailles triées, seule date = le champ `date` (`--date` pour les tests).
 
 ### Codes de sortie
