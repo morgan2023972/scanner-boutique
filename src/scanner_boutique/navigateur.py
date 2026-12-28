@@ -289,6 +289,8 @@ class _Visite:
         remplir = self.abreger_mot_de_passe and classement.est_page_mot_de_passe(self.page.url)
         if (statut is None or statut < 400) and not remplir:
             self.page.wait_for_timeout(self.durees[role] * 1000)
+            if self.rejeu:
+                self.rejeu.attendre_le_calme(self.durees[role])
         try:
             lu = self.page.evaluate(LIRE_PAGE)
         except self.Erreur:

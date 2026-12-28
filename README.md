@@ -108,6 +108,9 @@ Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`), aux limites
 - le hasard (`Math.random`, `crypto`) donne toujours les mêmes tirages ;
 - les réponses sont servies une par une, dans l'ordre des demandes ;
 - l'heure des pages part de celle de l'enregistrement et avance à la seconde près ;
+- une réponse dont le corps n'a pas pu être enregistré (page qui se recharge seule, préchargement tiré du cache) reprend celui
+  reçu une autre fois à la même adresse ; un préchargement jamais reçu reste en attente au lieu d'échouer ;
+- une page n'est quittée qu'après 1,5 s sans demande, au plus le double de sa durée d'observation ;
 - une adresse qui porte une heure ou un tirage après le « ? » reçoit la réponse enregistrée pour le même chemin.
 
 Les adresses des pages sont dans le fichier : `--page-collection` et `--page-produit` ne vont pas avec `--rejouer`. Une visite de
@@ -512,7 +515,7 @@ Aucun test ne touche le réseau.
   cookie reposé en direct peut donc manquer au rejeu.
   Le rejeu peut donc voir un peu moins que la visite en direct. Peuvent encore varier d'un rejeu à l'autre : ce qui tombe
   juste à la fin de l'observation, un script qui choisit selon la seconde en cours, et l'heure lue dans un Worker (celle
-  du rejeu). Sur un ordinateur très chargé, une réponse lente à arriver peut changer l'ordre.
+  du rejeu), une page qui ne cesse jamais de demander. Sur un ordinateur très chargé, une réponse lente à arriver peut changer l'ordre.
 - **Reportés faute de source officielle lisible** : les cookies `FPID` et `FPLC` (la page Google « tag gateway » ne les
   cite pas ; seuls des blogs tiers les décrivent), les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
   les donne), `analytics.google.com` et les hôtes de Microsoft Clarity (non cités par les pages lues). Un tel hôte reste

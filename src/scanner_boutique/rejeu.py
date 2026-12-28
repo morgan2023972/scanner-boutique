@@ -182,6 +182,30 @@ def _reponse(entree, corps_lus=None):
             "corps_absent": statut == 200 and not corps}
 
 
+def _corps_perdu(entree):
+    """Vrai si la réponse avait un corps que le navigateur n'a pas pu rendre : la page s'est rechargée ou a été quittée juste
+    après l'avoir reçue (taille -1), ou un préchargement l'a tirée du cache (rien n'a été transféré)."""
+    reponse, contenu = entree["response"], entree["response"].get("content") or {}
+    if entree["request"]["method"].upper() != "GET" or int(reponse["status"]) != 200:
+        return False
+    if contenu.get("text") or CLE in contenu:
+        return False
+    return contenu.get("size") == -1 or reponse.get("_transferSize") == 0
+
+
+def _retrouver_les_corps(entrees, perdus):
+    """Rend à une réponse le corps reçu une autre fois pour la même adresse : la suivante d'abord, sinon une précédente."""
+    par_adresse = {}
+    for rang, (cle, reponse) in enumerate(entrees):
+        if reponse["corps"] and reponse["statut"] == 200:
+            par_adresse.setdefault(cle, []).append((rang, reponse["corps"]))
+    for rang, (cle, reponse) in enumerate(entrees):
+        if rang in perdus and cle in par_adresse:
+            connus = par_adresse[cle]
+            reponse["corps"] = next((corps for r, corps in connus if r > rang), connus[-1][1])
+            reponse["corps_absent"] = False
+
+
 def lire(chemin):
     """Lit et valide un HAR. Retourne un Rejeu, ou lève ErreurHar."""
     try:
@@ -189,6 +213,7 @@ def lire(chemin):
         corps_lus = []
         entrees = [((e["request"]["method"].upper(), _sans_fragment(e["request"]["url"])), _reponse(e, corps_lus))
                    for e in log["entries"]]
+        _retrouver_les_corps(entrees, {rang for rang, e in enumerate(log["entries"]) if _corps_perdu(e)})
         infos = log.get(CLE) or {}
         url = infos.get("url") or (entrees[0][1]["url"] if entrees else "")
         rechargement = _instant(infos["rechargement"]) if infos.get("rechargement") else None
@@ -279,6 +304,10 @@ class Rejeu:
                 self._rangs[place] = rang + 1
                 reponse = reponses[min(rang, len(reponses) - 1)]
                 reponse["demandee"] = True
+                if reponse["statut"] <= 0:
+                    # Interrompue par un rechargement de la page, puis reçue : au rejeu, le rechargement ne tombe pas au
+                    # même moment, et la demande qui compte pourrait recevoir l'interruption.
+                    reponse = next((r for r in reponses[rang + 1:] if r["statut"] > 0), reponse)
                 return self._sans_304(index, cle, reponse)
         return None
 
@@ -301,15 +330,20 @@ class Rejeu:
             url = reponse["vers"]
         return url
 
-    def servir(self, route):
-        """Répond depuis le HAR, sinon abandonne la requête. Retourne ce que la demande est devenue."""
+    def servir(self, route, prechargement=False):
+        """Répond depuis le HAR, sinon abandonne la requête. Retourne ce que la demande est devenue.
+
+        Un préchargement jamais reçu reste en attente, comme à l'enregistrement : un échec ferait passer la page au suivant,
+        et leur nombre dépendrait de la vitesse du rejeu.
+        """
         requete, replis = route.request, self.replis
         methode, url = requete.method.upper(), requete.url
         reponse = self._suivante(methode, url)
         for _ in range(SAUTS_MAX):
             if reponse is None or reponse["statut"] <= 0:
                 self.absentes += 1
-                route.abort("failed")
+                if not prechargement:
+                    route.abort("failed")
                 if reponse is not None:
                     return INACHEVEE
                 cle = (methode, _sans_fragment(url))

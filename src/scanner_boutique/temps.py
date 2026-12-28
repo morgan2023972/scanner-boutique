@@ -15,7 +15,8 @@ from scanner_boutique import rejeu
 ARGUMENTS = ["--js-flags=--random-seed=1"]
 EN_ORDRE = {"document", "script", "stylesheet", "xhr", "fetch"}  # une image, une police ou une vidéo n'exécute rien
 BLOCAGE = 0.03  # au-delà, une requête XHR synchrone en file bloque peut-être la page : elle passe devant
-PATIENCE = 0.25  # secondes laissées à une réponse pour arriver avant de servir la suivante
+PATIENCE = 1.0  # secondes laissées à une réponse pour arriver avant de servir la suivante
+CALME = 1.5  # secondes sans demande ni réponse avant de quitter une page : la durée d'observation peut tomber entre deux
 
 # ECART : millisecondes entre l'heure réelle et celle des pages. Chromium juge l'expiration des cookies à l'heure réelle :
 # un cookie posé par script pour 30 minutes doit en garder 30.
@@ -84,7 +85,8 @@ class ComptesDePage:
         self.autres = Counter()  # requêtes « other » : à quoi le navigateur les destine
         self.absentes = Counter()  # nombre de demandes par adresse absente : seuls les nombres sont montrés
         self.laissees, self.apres_depart = Counter(), Counter()
-        self.impatiences = self.file_max = 0
+        self.impatiences = Counter()
+        self.file_max = 0
         self.fin = None  # secondes entre l'ouverture et le départ
 
     def demander(self, requete):
@@ -119,7 +121,12 @@ class ComptesDePage:
                 "adresses_absentes": len(self.absentes),
                 "absente_la_plus_demandee": max(self.absentes.values(), default=0),
                 "laissees_en_file": _par_type(self.laissees.elements()), "file_max": self.file_max,
-                "impatiences": self.impatiences}
+                "impatiences": _par_type(self.impatiences.elements())}
+
+
+def _prechargement(requete):
+    """Vrai si le navigateur demande ce fichier d'avance, pour une page suivante (en-tête qu'aucun script ne peut écrire)."""
+    return requete.headers.get("sec-purpose", "").startswith("prefetch")
 
 
 def _par_type(types):
@@ -135,6 +142,7 @@ class VisiteRejouee:
         self._laissees = []  # demandes encore en file au moment de quitter chaque page
         self._pages = []  # ComptesDePage de chaque page ouverte
         self._sert = False
+        self._activite = time.monotonic()  # dernière demande ou réponse, préchargements exceptés
         self._arrivees = self._erreurs = self._impatiences = 0
         self._servies = Counter()
         self._debut = time.monotonic()
@@ -155,6 +163,12 @@ class VisiteRejouee:
         self._pages[-1].quitter(self._file)
         while self._file:
             self._file.pop(0).abort("failed")
+
+    def attendre_le_calme(self, duree):
+        """Prolonge l'observation, au plus de `duree` secondes, tant que des demandes s'enchaînent."""
+        fin, calme = time.monotonic() + duree, min(CALME, duree)
+        while time.monotonic() < min(fin, self._activite + calme):
+            self._page.wait_for_timeout(50)
 
     def _finie(self, requete):  # Playwright 1.63 refuse une méthode native (set.discard) comme gestionnaire
         self._en_vol.discard(requete)
@@ -181,7 +195,10 @@ class VisiteRejouee:
             self._sert = False
 
     def _repondre(self, route):
-        self._pages[-1].noter(route.request, self._visite.servir(route))
+        avance = _prechargement(route.request)
+        self._pages[-1].noter(route.request, self._visite.servir(route, avance))
+        if not avance:
+            self._activite = time.monotonic()
 
     def _servir(self, route):
         requete, arrivees = route.request, self._arrivees
@@ -195,7 +212,7 @@ class VisiteRejouee:
             attente = time.monotonic() - depart
             if attente > PATIENCE:
                 self._impatiences += 1
-                self._pages[-1].impatiences += 1
+                self._pages[-1].impatiences[requete.resource_type] += 1
                 break
             if attente > BLOCAGE and (xhr := next((r for r in self._file if r.request.resource_type == "xhr"), None)):
                 self._file.remove(xhr)
