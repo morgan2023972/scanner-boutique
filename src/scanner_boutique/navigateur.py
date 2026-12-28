@@ -1,8 +1,8 @@
 """Le seul module qui pilote Chromium (Playwright, importé à l'appel).
 
 Une seule visite de quatre pages (accueil, collection, fiche produit, panier vide), aucune nouvelle tentative, aucun
-contournement (agent utilisateur d'origine, pas de captcha). Chaque page s'ouvre par son adresse, dans le même onglet ; la
-première page en échec arrête la visite. Le seul clic est celui du refus : rien n'est ajouté au panier.
+contournement (agent utilisateur d'origine, pas de captcha). Chaque page s'ouvre par son adresse, dans le même onglet ; si
+l'accueil échoue, la visite s'arrête ; une autre page en échec est dite, et la visite continue sans elle. Le seul clic est celui du refus : rien n'est ajouté au panier.
 On attend `domcontentloaded` (l'événement `load` peut ne jamais arriver : flux ouverts), puis une observation de durée
 fixe. Les requêtes sont captées au niveau du contexte (pages, iframes, bacs à sable des pixels), les cookies aussi.
 Si un bandeau offre un refus visible, protocole « refuser, effacer, recharger », une fois les quatre pages vues : la page
@@ -69,7 +69,11 @@ LIRE_PAGE = """() => {
 
 
 class ErreurAcces(Exception):
-    """Analyse impossible : le message devient l'erreur du scan (code 2)."""
+    """Page impossible à voir : pour l'accueil, le message devient l'erreur du scan (code 2)."""
+
+
+class HorsEnregistrement(ErreurAcces):
+    """Rejeu : l'enregistrement s'est arrêté avant cette page. Ce n'est pas la boutique qui a échoué."""
 
 
 def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", attente_bandeau=5.0, enregistrer=None,
@@ -202,7 +206,7 @@ class _Visite:
             return observation
         observation.bandeau, _ = chercher(self.page, attente_bandeau, self.Erreur)
         self._voir_les_autres_pages(url, observation, attente_bandeau, imposees)
-        if any(page.statut == classement.ECHEC for page in observation.pages):
+        if any(page.hors_enregistrement for page in observation.pages):
             return observation
         if observation.bandeau.refus_premier_niveau:
             self._refuser(observation, attente_bandeau)
@@ -230,10 +234,14 @@ class _Visite:
                     page.adresse, page.statut = None, classement.SANS_OBJET
                     continue
                 self._juger(vue)
-            except ErreurAcces as e:
+            except HorsEnregistrement as e:
                 page.echouer(str(e))
+                page.hors_enregistrement = True
                 self._abandonner(pages, classement.NON_VISITEE)
                 return
+            except ErreurAcces as e:
+                page.echouer(str(e))
+                continue
             page.avant = vue
             liens += vue.liens
             if not observation.bandeau.detecte:
@@ -272,6 +280,8 @@ class _Visite:
         self.requetes.clear()
         self.ouvertures.append((moment, role, datetime.now(timezone.utc)))
         if self.rejouer:
+            if not self.rejouer.a_ouvert(moment, role):
+                raise HorsEnregistrement("page absente de l'enregistrement")
             self.rejouer.ouvrir(moment, role)
             self.rejeu.ouvrir_la_page(moment, role)
             self.rejouer.sauts.clear()
@@ -281,6 +291,8 @@ class _Visite:
         except self.Delai:
             raise ErreurAcces("délai dépassé") from None
         except self.Erreur:
+            if role != ACCUEIL and self.rejouer and not self.rejouer.contient(url):
+                raise HorsEnregistrement("page injoignable") from None
             raise ErreurAcces("boutique injoignable" if role == ACCUEIL else "page injoignable") from None
         return reponse.status if reponse is not None else None
 
@@ -353,7 +365,8 @@ class _Visite:
             raise ErreurAcces(CLIC_IMPOSSIBLE) from None
 
     def _revoir_les_pages(self, observation):
-        """Les mêmes pages, dans le même ordre. La première en échec arrête la visite ; les précédentes sont gardées."""
+        """Les mêmes pages, dans le même ordre. Une page en échec est dite, les suivantes sont revues ; sans
+        l'accueil, ou si l'enregistrement rejoué s'arrête là, la visite s'arrête aussi."""
         a_revoir = [page for page in observation.pages if page.statut == classement.FAIT]
         for rang, page in enumerate(a_revoir):
             accueil = page.role == ACCUEIL
@@ -365,6 +378,9 @@ class _Visite:
             except (ErreurAcces, self.Erreur) as e:
                 message = str(e).splitlines()[0]
                 page.echouer(classement.APRES_LE_REFUS + message)
+                page.hors_enregistrement = isinstance(e, HorsEnregistrement)
+                if not accueil and not page.hors_enregistrement:
+                    continue
                 for suivante in a_revoir[rang + 1:]:
                     suivante.echouer(classement.APRES_LE_REFUS + classement.NON_VISITEE)
                 if accueil:

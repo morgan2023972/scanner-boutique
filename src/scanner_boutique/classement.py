@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from scanner_boutique import catalogue
 from scanner_boutique.bandeau import Bandeau
-from scanner_boutique.pages import ACCUEIL, COLLECTION, LIBELLES, PRODUIT
+from scanner_boutique.pages import ACCUEIL, COLLECTION, LIBELLES, PANIER, PRODUIT
 
 REFUS = "accès refusé par la boutique"
 PROTEGEE = "boutique protégée"
@@ -31,7 +31,9 @@ CONSTAT_SANS_BANDEAU_PAYS = {"code": "aucun_bandeau_pays", "texte": "aucun bande
 CONSTATS_SANS_PAGE = {
     COLLECTION: {"code": "aucune_collection", "texte": "aucune collection trouvée"},
     PRODUIT: {"code": "aucun_produit", "texte": "aucune fiche produit trouvée"}}
-SANS_CODE_1 = {c["code"] for c in CONSTATS_SANS_PAGE.values()}
+# Une page autre que l'accueil qui ne se charge pas : dite, sans donner le code 1 non plus.
+PAGE_NON_VISITEE = "page_non_visitee"
+SANS_CODE_1 = {c["code"] for c in CONSTATS_SANS_PAGE.values()} | {PAGE_NON_VISITEE}
 
 FAIT, SANS_OBJET, ECHEC = "fait", "sans_objet", "echec"
 NON_VISITEE = "non visitée"
@@ -45,6 +47,7 @@ class Page:
     adresse: str | None = None
     statut: str = FAIT
     raison: str = ""
+    hors_enregistrement: bool = False  # rejeu : le HAR s'arrête avant cette page, la visite est donc incomplète
     avant: Observation | None = None
     apres: Observation | None = None
 
@@ -105,7 +108,7 @@ def ecart_region(pays, region):
 def code_sortie(trouvailles, erreurs, constats=()):
     """2 analyse impossible ou incomplète (prime sur 1) ; 1 au moins une trouvaille « tiers » ou un constat ; 0 sinon.
 
-    Une page sans objet est un constat pour information : il ne donne pas le code 1.
+    Une page sans objet ou non visitée est un constat pour information : il ne donne pas le code 1.
     """
     if erreurs:
         return 2
@@ -307,6 +310,7 @@ def construire_scan(url, pays, date, observation):
     else:
         releve = _bandeau("fait", demande, bandeau, page=observation.page_du_bandeau)
         incomplete = _visite_incomplete(pages)
+        constats += [_constat_non_visitee(p) for p in pages if p.statut == ECHEC and not incomplete]
         if observation.apres is not None:
             vues_apres = [(ACCUEIL, observation.apres)] + [(p.role, p.apres) for p in pages if p.apres]
             apres = _phase_apres(vues_apres, boutique)
@@ -320,8 +324,8 @@ def construire_scan(url, pays, date, observation):
             erreurs.append(observation.echec_refus or incomplete)
         if bandeau.detecte and not bandeau.refus_premier_niveau:
             constats.append(dict(CONSTAT_SANS_REFUS))
-        # Visite incomplète : le bandeau est peut-être sur une page qui n'a pas été vue.
-        elif not bandeau.detecte and not incomplete and demande is False \
+        # Page en échec : le bandeau est peut-être sur cette page, qui n'a pas été vue.
+        elif not bandeau.detecte and all(p.statut != ECHEC for p in pages) and demande is False \
                 and any(t["categorie"] == "tiers" for t in avant["trouvailles"]):
             constats.append(dict(CONSTAT_SANS_BANDEAU_PAYS))
     vues = {"avant_consentement": (avant, dict(vues_avant)), "apres_refus": (apres, dict(vues_apres))}
@@ -329,7 +333,12 @@ def construire_scan(url, pays, date, observation):
                   constats, avant, apres, erreurs, pages, vues)
 
 
+def _constat_non_visitee(page):
+    accord = "non visité" if page.role == PANIER else NON_VISITEE
+    return {"code": PAGE_NON_VISITEE, "texte": f"{LIBELLES[page.role]} {accord} : {page.raison}"}
+
+
 def _visite_incomplete(pages):
-    """Message de la première page en échec, ou None."""
-    page = next((p for p in pages if p.statut == ECHEC), None)
+    """Message de la page où l'enregistrement rejoué s'arrête, ou None."""
+    page = next((p for p in pages if p.hors_enregistrement), None)
     return page and f"visite incomplète : {LIBELLES[page.role]} : {page.raison}"

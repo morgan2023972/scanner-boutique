@@ -40,6 +40,7 @@ SERVIE, REPLI, CORPS_VIDE = "servie", "servie_par_repli", "servie_corps_absent"
 INCONNUE, PLUS_TARD, INACHEVEE = "absente", "absente_mais_vue_plus_tard", "restee_sans_reponse_a_l_enregistrement"
 SANS_REPONSE = (INCONNUE, PLUS_TARD, INACHEVEE)
 # En-têtes qui décrivent le transport d'origine : le HAR contient le corps déjà décodé.
+NOM_ENTETE = re.compile(r"[!#$%&'*+.^_`|~0-9a-z-]+")  # un autre nom (vide, « :status ») n'est pas un en-tête à servir
 ENTETES_DE_TRANSPORT = ("content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive")
 
 
@@ -153,6 +154,13 @@ def _sans_requete(url):
 def _changeante(url):
     """Vrai si l'adresse porte, après le « ? », une valeur assez longue pour être une heure ou un tirage au hasard."""
     return any(len(valeur) >= LONGUEUR_CHANGEANTE for _, valeur in parse_qsl(urlsplit(url).query))
+
+
+def _entete_valide(valeur):
+    """Valeur que Chromium accepte. Un en-tête répété peut être noté en une valeur, une ligne par répétition : les lignes
+    sont jointes par des virgules, comme le veut HTTP. Un seul en-tête invalide lui ferait refuser toute la réponse, sans
+    erreur visible : la page attendrait jusqu'au délai."""
+    return ", ".join(v.strip() for v in re.split(r"[\r\n]+", valeur.replace("\0", "")) if v.strip())
 
 
 def _reponse(entree, corps_lus=None):
@@ -302,6 +310,15 @@ class Rejeu:
         """À appeler avant d'ouvrir une page : les réponses viennent désormais de cette page de l'enregistrement."""
         self._phase = self._ouvertures.get((moment, role), self._phase)
 
+    def a_ouvert(self, moment, role):
+        """Faux si l'enregistrement s'est arrêté avant le refus : sans cela, les réponses d'avant le refus passeraient pour
+        celles d'après. Une page d'avant le refus qui manque se voit à l'absence de sa réponse (voir `contient`)."""
+        return moment == "avant" or not self._ouvertures or (moment, role) in self._ouvertures
+
+    def contient(self, url):
+        """Vrai si l'enregistrement a demandé cette page, même sans recevoir de réponse."""
+        return any(("GET", _sans_fragment(url)) in phase for phase in self._phases)
+
     def recharger(self):
         """À appeler avant le rechargement : les réponses viennent désormais de la deuxième partie de la visite."""
         if not self._ouvertures:
@@ -412,7 +429,8 @@ class Rejeu:
         for nom, valeur in reponse["entetes"]:
             if nom == "set-cookie":
                 cookies += [decaler_expiration(c, reponse["instant"], maintenant) for c in valeur.split("\n")]
-            elif nom not in ENTETES_DE_TRANSPORT and not nom.startswith(":"):
+            elif nom not in ENTETES_DE_TRANSPORT and NOM_ENTETE.fullmatch(nom):
+                valeur = _entete_valide(valeur)
                 entetes[nom] = f"{entetes[nom]}, {valeur}" if nom in entetes else valeur
         if cookies:
             entetes["set-cookie"] = "\n".join(cookies)  # Playwright pose un cookie par ligne

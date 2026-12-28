@@ -45,8 +45,9 @@ seul clic est celui du refus ; rien n'est ajouté au panier.
 - `--page-collection` et `--page-produit` imposent une adresse complète. Invalide ou d'un autre domaine : code 2 avant toute visite.
 - Page introuvable faute de lien (ou `/collections/all` en 404) : statut `sans_objet` et constat « aucune collection trouvée » ou
   « aucune fiche produit trouvée ». Ces deux constats ne donnent pas le code 1.
-- Une page qui ne se charge pas (délai, erreur HTTP, défi anti-robot) arrête la visite : code 2, « visite incomplète », sans nouvelle
-  tentative. Les pages suivantes sont en `echec`, « non visitée ». Les trouvailles des pages déjà vues restent affichées.
+- L'accueil qui ne se charge pas (délai, erreur HTTP, défi anti-robot) arrête la visite : code 2. Une autre page dans ce cas ne
+  l'arrête pas : elle est en `echec` avec sa raison, un constat le dit (« panier non visité : accès refusé par la boutique »), et les
+  autres pages, le refus et le rechargement se font sans elle. Ce constat ne donne pas le code 1. Aucune nouvelle tentative.
 
 ### Le bandeau
 
@@ -112,10 +113,12 @@ Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`), aux limites
   reçu une autre fois à la même adresse ; une réponse revalidée (« non modifié ») reprend de même ses en-têtes manquants, dont
   son type ; un préchargement jamais reçu reste en attente au lieu d'échouer ;
 - une page n'est quittée qu'après 1,5 s sans demande, au plus le double de sa durée d'observation ;
-- une adresse qui porte une heure ou un tirage après le « ? » reçoit la réponse enregistrée pour le même chemin.
+- une adresse qui porte une heure ou un tirage après le « ? » reçoit la réponse enregistrée pour le même chemin ;
+- un en-tête de réponse répété, noté sur plusieurs lignes, est servi en une seule valeur : Chromium refuserait toute la réponse.
 
 Les adresses des pages sont dans le fichier : `--page-collection` et `--page-produit` ne vont pas avec `--rejouer`. Une visite de
-la V3.1, qui n'a que l'accueil, se rejoue encore, mais les autres pages sont en `echec` et le code est 2.
+la V3.1, qui n'a que l'accueil, se rejoue encore, mais les autres pages sont en `echec` et le code est 2 (« visite incomplète »). De
+même, une visite enregistrée qui s'est arrêtée avant le refus donne le code 2 : elle est à réenregistrer.
 
 Le fichier est **allégé**, car GitHub refuse plus de 100 Mo (au-delà de 90 Mo, un avertissement s'affiche) :
 
@@ -139,8 +142,8 @@ le contenu de la visite : le garder dans un endroit privé.**
 | Code | Sens |
 |---|---|
 | 0 | rien à signaler |
-| 1 | au moins une trouvaille de catégorie `tiers`, dans l'une des deux phases, ou un constat |
-| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`) ou mot de passe inutilisable, rapport ou HAR inutilisable, page imposée d'un autre domaine, région mesurée hors du pays déclaré, page en échec après l'accueil (visite incomplète), clic de refus ou rechargement en échec, bandeau absent à la réouverture, choix non conservé. Dans les six derniers cas, les trouvailles d'avant consentement restent affichées |
+| 1 | au moins une trouvaille de catégorie `tiers`, dans l'une des deux phases, ou un constat (hors page sans objet ou non visitée) |
+| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`) ou mot de passe inutilisable, rapport ou HAR inutilisable, page imposée d'un autre domaine, région mesurée hors du pays déclaré, visite enregistrée incomplète, clic de refus ou rechargement en échec, bandeau absent à la réouverture, choix non conservé. Dans les six derniers cas, les trouvailles d'avant consentement restent affichées |
 
 ### scan.json (V3.1d)
 
@@ -213,7 +216,7 @@ le contenu de la visite : le garder dans un endroit privé.**
 - `acces` : `public`, `mot_de_passe` (voir plus haut), ou `null` si la boutique n'a pas pu être visitée.
 - `bandeau.type` : `shopify_natif`, `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
   `Shopify.customerPrivacy.shouldShowBanner()`, `null` si elle n'est pas disponible.
-- `constats` : `aucune_collection` et `aucun_produit` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
+- `constats` : `aucune_collection`, `aucun_produit` et `page_non_visitee` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
   demande pas de bandeau, aucun n'est affiché, et des tiers se chargent), chacun `{"code": ..., "texte": ...}`.
 - `resume` : `traceurs_reconnus` compte les traceurs distincts nommés par le catalogue (Meta Pixel vu par un cookie et une
   requête = 1) ; `tiers_a_identifier` compte les trouvailles sans nom. `par_page` donne le même compte page par page. Une phase
@@ -508,6 +511,9 @@ Aucun test ne touche le réseau.
 - **Pages** : un cookie est attribué à la page où il est apparu ; s'il est reposé à l'identique sur une autre, rien ne le dit. Une page
   qui redirige ailleurs sur la boutique (un `/cart` renvoyé vers l'accueil) compte comme `fait`. Un bandeau affiché une seule fois par
   visiteur ne revient pas à la réouverture : code 2.
+- **Page non visitée** : ce qu'elle contacte n'est pas relevé, donc un code 0 ne dit rien d'elle ; le constat le rappelle. Un cookie
+  qu'elle a posé avant d'échouer est attribué à la page suivante. Au rejeu, un « délai dépassé » de la visite en direct peut
+  devenir « page injoignable ».
 - **Rejeu allégé** : un script qui lit le contenu d'une image, d'une police ou d'une vidéo (et pas seulement ses dimensions) voit le petit
   fichier de remplacement. Les images de dimensions illisibles deviennent un point.
 - **Rejeu d'un HAR** : une adresse qui porte une heure ou un tirage dans son chemin (avant le « ? »), ou une valeur courte

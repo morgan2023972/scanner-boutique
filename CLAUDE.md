@@ -79,6 +79,7 @@ pixels Shopify vient en V3.2.
 - 1 : au moins une trouvaille `tiers`
 - 2 : analyse impossible ou incomplète (URL invalide, boutique injoignable, délai dépassé, accès refusé, boutique
   protégée, rapport inutilisable) ; il prime sur 1
+- Une page en échec, hors accueil, n'arrête pas la visite : constat « <page> non visitée : <raison> », sans code 1 ni 2
 
 ### Catalogue
 
