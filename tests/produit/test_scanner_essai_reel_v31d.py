@@ -3,6 +3,7 @@ import json
 import sys
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -195,3 +196,73 @@ def test_bandeau_non_revenu_le_diagnostic_decrit_la_page_rouverte_sans_adresse(t
     assert refus["etat"]["vide"] is False and refus["etat"]["scripts"] == 0 and refus["etat"]["elements"] > 3
     assert refus["emises_par_le_navigateur"] == {"document": 1} and refus["echecs"] == {}
     assert not any(mot in json.dumps(compteurs) for mot in ("example", "exemple", "http"))
+
+
+# ---------- réponse revalidée : le navigateur la note en 200, avec les seuls en-têtes de la réponse 304 ----------
+
+BANDEAU = ("<div id='onetrust-banner-sdk'><button onclick=\"document.cookie='OptanonConsent=1; path=/';"
+           "this.parentNode.remove()\">Tout refuser</button></div>")
+OUVERTURES = [("avant", "accueil"), ("avant", "collection"), ("avant", "produit"), ("avant", "panier"), ("refus", "accueil"),
+              ("apres", "accueil"), ("apres", "collection"), ("apres", "produit"), ("apres", "panier")]
+CHEMINS = {"accueil": "", "collection": "collections/a", "produit": "products/b", "panier": "cart"}
+
+
+def revalidee(entree_, identique_a, mime="text/html"):
+    entree_["response"]["content"] = {"size": 9, "mimeType": mime, "_scanner_boutique": {"identique_a": identique_a}}
+    return entree_
+
+
+@navigateur
+def test_page_du_bandeau_revalidee_le_refus_aboutit(tmp_path):
+    """Seul le premier accueil a un corps et un content-type ; les suivants reprennent son corps (identique_a).
+    « nosniff » interdit au navigateur de deviner le type : sans content-type, la page serait affichée comme du texte."""
+    accueil = page("if (!document.cookie.includes('Optanon')) document.body.insertAdjacentHTML('beforeend', "
+                   + json.dumps(BANDEAU + "é") + "); L('tiers.example/a.js');")
+    entrees = []
+    for i, (moment, role) in enumerate(OUVERTURES):
+        url, secondes = URL + CHEMINS[role], 10 * i + 1
+        if role == "accueil":
+            entrees.append(entree(url, accueil, HTML) if i == 0 else
+                           revalidee(entree(url, "", ("x-content-type-options", "nosniff"), secondes=secondes), 0))
+        else:
+            entrees.append(entree(url, "<!doctype html><title>b</title>", HTML, secondes=secondes))
+    contenu = har(*entrees, rechargement=DEBUT + timedelta(seconds=50), neutres=None)
+    contenu["log"]["_scanner_boutique"].update(
+        ouvertures=[{"moment": m, "role": r, "instant": (DEBUT + timedelta(seconds=10 * i)).isoformat()}
+                    for i, (m, r) in enumerate(OUVERTURES)],
+        pages={r: {"adresse": URL + c, "supposee": False} for r, c in CHEMINS.items() if c})
+    r, data = trois_fois(ecrire(tmp_path / "v.har", contenu))
+    assert r.code == 1 and data["erreurs"] == [] and data["phases"]["apres_refus"]["statut"] == "fait"
+    assert "tiers.example" in data["phases"]["apres_refus"]["hotes_contactes"]
+
+
+def entetes_servis(tmp_path, *entrees):
+    from scanner_boutique import rejeu
+    visite_ = rejeu.lire(visite(tmp_path, *entrees))
+    servis = []
+    requete = SimpleNamespace(method="GET", url="https://cdn.example/a.js", is_navigation_request=lambda: False)
+    route = SimpleNamespace(request=requete, fulfill=lambda **k: servis.append(k), abort=lambda *_: servis.append(None))
+    for _ in entrees:
+        visite_.servir(route)
+    return servis
+
+
+def test_une_reponse_revalidee_reprend_les_entetes_de_la_reponse_complete(tmp_path):
+    u = "https://cdn.example/a.js"
+    premiere = entree(u, "1", JS, ("access-control-allow-origin", "*"), ("set-cookie", "a=1"), ("etag", "un"),
+                      ("content-encoding", "br"))
+    servis = entetes_servis(tmp_path, premiere, revalidee(entree(u, "", ("etag", "deux")), 0, "application/javascript"))
+    assert servis[1]["body"] == b"1"
+    # Ni cookie reposé, ni encodage : le corps du HAR est déjà décodé. L'en-tête reçu à la revalidation l'emporte.
+    assert servis[1]["headers"] == {"content-type": "application/javascript", "access-control-allow-origin": "*",
+                                    "etag": "deux"}
+
+
+@pytest.mark.parametrize("mime, attendu", [("text/html", "text/html; charset=utf-8"), ("image/png", "image/png"),
+                                           ("text/css; charset=iso-8859-1", "text/css; charset=utf-8"),
+                                           ("x-unknown", None), ("", None)])
+def test_sans_autre_reponse_le_type_vient_du_mimetype_du_har(tmp_path, mime, attendu):
+    seule = entree("https://cdn.example/a.js", "é")
+    seule["response"]["content"]["mimeType"] = mime
+    servi, = entetes_servis(tmp_path, seule)
+    assert servi["headers"].get("content-type") == attendu
