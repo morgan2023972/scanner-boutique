@@ -10,6 +10,8 @@ Au rejeu, `VisiteRejouee` fixe trois choses, et laisse le navigateur vivre à so
 import time
 from collections import Counter
 
+from scanner_boutique import rejeu
+
 ARGUMENTS = ["--js-flags=--random-seed=1"]
 EN_ORDRE = {"document", "script", "stylesheet", "xhr", "fetch"}  # une image, une police ou une vidéo n'exécute rien
 BLOCAGE = 0.03  # au-delà, une requête XHR synchrone en file bloque peut-être la page : elle passe devant
@@ -72,6 +74,58 @@ FIGER = r"""((ecart) => {
 })(ECART);"""
 
 
+class ComptesDePage:
+    """Ce qui s'est passé au rejeu pendant qu'une page était ouverte : des nombres par type de requête, jamais d'adresse."""
+
+    def __init__(self, moment, role):
+        self.moment, self.role, self.debut = moment, role, time.monotonic()
+        self.demandes = []  # (secondes depuis l'ouverture, type) de chaque demande
+        self.sorts = {}  # réponse donnée -> nombre par type
+        self.autres = Counter()  # requêtes « other » : à quoi le navigateur les destine
+        self.absentes = Counter()  # nombre de demandes par adresse absente : seuls les nombres sont montrés
+        self.laissees, self.apres_depart = Counter(), Counter()
+        self.impatiences = self.file_max = 0
+        self.fin = None  # secondes entre l'ouverture et le départ
+
+    def demander(self, requete):
+        type_ = requete.resource_type
+        if self.fin is not None:
+            self.apres_depart[type_] += 1
+            return
+        self.demandes.append((time.monotonic() - self.debut, type_))
+        if type_ == "other":  # en-têtes « sec- » : écrits par le navigateur, aucun script ne peut y mettre de contenu
+            entetes = requete.headers
+            self.autres[entetes.get("sec-purpose") or entetes.get("sec-fetch-dest")
+                        or "non précisé"] += 1
+
+    def noter(self, requete, sort):
+        self.sorts.setdefault(sort, Counter())[requete.resource_type] += 1
+        if sort in rejeu.SANS_REPONSE:
+            self.absentes[requete.method, requete.url] += 1
+
+    def quitter(self, file):
+        self.laissees.update(route.request.resource_type for route in file)
+        self.fin = time.monotonic() - self.debut
+
+    def bilan(self):
+        fin = self.fin if self.fin is not None else time.monotonic() - self.debut
+        return {"moment": self.moment, "page": self.role, "duree_s": round(fin, 1),
+                "demandees": _par_type(type_ for _, type_ in self.demandes),
+                "derniere_demande_s": round(self.demandes[-1][0], 1) if self.demandes else None,
+                "demandees_dans_la_derniere_seconde": _par_type(t for quand, t in self.demandes if quand > fin - 1),
+                "demandees_apres_le_depart": _par_type(self.apres_depart.elements()),
+                "reponses": {sort: _par_type(types.elements()) for sort, types in sorted(self.sorts.items())},
+                "autres": dict(sorted(self.autres.items())),
+                "adresses_absentes": len(self.absentes),
+                "absente_la_plus_demandee": max(self.absentes.values(), default=0),
+                "laissees_en_file": _par_type(self.laissees.elements()), "file_max": self.file_max,
+                "impatiences": self.impatiences}
+
+
+def _par_type(types):
+    return dict(sorted(Counter(types).items()))
+
+
 class VisiteRejouee:
     """Sert les réponses enregistrées une par une. Les compteurs se partagent sans montrer la visite."""
 
@@ -79,6 +133,7 @@ class VisiteRejouee:
         self._page, self._visite = page, visite
         self._file, self._en_vol = [], set()  # demandes à servir, réponses en cours d'arrivée
         self._laissees = []  # demandes encore en file au moment de quitter chaque page
+        self._pages = []  # ComptesDePage de chaque page ouverte
         self._sert = False
         self._arrivees = self._erreurs = self._impatiences = 0
         self._servies = Counter()
@@ -91,9 +146,13 @@ class VisiteRejouee:
         page.on("framenavigated", self._document_arrive)
         page.on("pageerror", self._erreur_de_script)
 
+    def ouvrir_la_page(self, moment, role):
+        self._pages.append(ComptesDePage(moment, role))
+
     def quitter_la_page(self):
         """Abandonne les demandes encore en file : servies plus tard, elles prendraient les réponses de la page suivante."""
         self._laissees.append(len(self._file))
+        self._pages[-1].quitter(self._file)
         while self._file:
             self._file.pop(0).abort("failed")
 
@@ -110,6 +169,8 @@ class VisiteRejouee:
         """Une demande arrive ; si aucune autre n'est en train d'être servie, celle-ci vide la file."""
         self._servies[route.request.resource_type] += 1
         self._file.append(route)
+        self._pages[-1].demander(route.request)
+        self._pages[-1].file_max = max(self._pages[-1].file_max, len(self._file))
         if self._sert:
             return
         self._sert = True
@@ -119,22 +180,26 @@ class VisiteRejouee:
         finally:
             self._sert = False
 
+    def _repondre(self, route):
+        self._pages[-1].noter(route.request, self._visite.servir(route))
+
     def _servir(self, route):
         requete, arrivees = route.request, self._arrivees
         if requete.resource_type not in EN_ORDRE:
-            return self._visite.servir(route)
+            return self._repondre(route)
         self._en_vol.add(requete)
-        self._visite.servir(route)
+        self._repondre(route)
         document, depart = requete.is_navigation_request(), time.monotonic()
         # Un document n'est « fini » qu'une fois ses scripts chargés : son arrivée suffit.
         while requete in self._en_vol and not (document and self._arrivees > arrivees):
             attente = time.monotonic() - depart
             if attente > PATIENCE:
                 self._impatiences += 1
+                self._pages[-1].impatiences += 1
                 break
             if attente > BLOCAGE and (xhr := next((r for r in self._file if r.request.resource_type == "xhr"), None)):
                 self._file.remove(xhr)
-                self._visite.servir(xhr)
+                self._repondre(xhr)
             self._page.wait_for_timeout(1)
 
     def diagnostic(self):
@@ -144,4 +209,5 @@ class VisiteRejouee:
                 "laissees_en_file_par_page": self._laissees,
                 "jamais_finies": dict(sorted(Counter(r.resource_type for r in self._en_vol).items())),
                 "impatiences": self._impatiences, "documents_arrives": self._arrivees, "cadres": len(self._page.frames),
-                "ouvriers_actifs": len(self._page.workers), "erreurs_de_script": self._erreurs}
+                "ouvriers_actifs": len(self._page.workers), "erreurs_de_script": self._erreurs,
+                "par_page": [{**page.bilan(), **self._visite.enregistrees(page.moment, page.role)} for page in self._pages]}

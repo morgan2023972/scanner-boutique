@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
@@ -34,6 +35,10 @@ ARGUMENTS_HORS_LIGNE = ["--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-ser
 REDIRECTIONS = (301, 302, 303, 307, 308)
 SAUTS_MAX = 20
 LONGUEUR_CHANGEANTE = 8  # caractères : une heure en secondes en a 10, un tirage davantage
+# Ce que devient une demande (compteurs du diagnostic).
+SERVIE, REPLI, CORPS_VIDE = "servie", "servie_par_repli", "servie_corps_absent"
+INCONNUE, PLUS_TARD, INACHEVEE = "absente", "absente_mais_vue_plus_tard", "restee_sans_reponse_a_l_enregistrement"
+SANS_REPONSE = (INCONNUE, PLUS_TARD, INACHEVEE)
 # En-têtes qui décrivent le transport d'origine : le HAR contient le corps déjà décodé.
 ENTETES_DE_TRANSPORT = ("content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive")
 
@@ -171,7 +176,10 @@ def _reponse(entree, corps_lus=None):
     lieu = reponse.get("redirectURL") or next((v for n, v in entetes if n == "location"), "")
     url = entree["request"]["url"]
     return {"url": url, "statut": statut, "entetes": entetes, "corps": corps,
-            "vers": _sans_fragment(urljoin(url, lieu)) if lieu else "", "instant": _instant(entree["startedDateTime"])}
+            "vers": _sans_fragment(urljoin(url, lieu)) if lieu else "", "instant": _instant(entree["startedDateTime"]),
+            # Corps absent : réponse vraiment vide, ou que le navigateur n'a pas pu rendre (préchargement tiré du cache).
+            "type": str(entree.get("_resourceType") or "non précisé"), "demandee": False,
+            "corps_absent": statut == 200 and not corps}
 
 
 def lire(chemin):
@@ -269,7 +277,9 @@ class Rejeu:
                 place = (index is self._chemins, phase, cle)
                 rang = self._rangs.get(place, 0)
                 self._rangs[place] = rang + 1
-                return self._sans_304(index, cle, reponses[min(rang, len(reponses) - 1)])
+                reponse = reponses[min(rang, len(reponses) - 1)]
+                reponse["demandee"] = True
+                return self._sans_304(index, cle, reponse)
         return None
 
     def _sans_304(self, index, cle, reponse):
@@ -277,7 +287,7 @@ class Rejeu:
         if reponse["statut"] != 304:
             return reponse
         toutes = [r for phase in index[:self._phase + 1] for r in phase.get(cle, [])]
-        return next((r for r in toutes if r["statut"] == 200), {**reponse, "statut": 200})
+        return next((r for r in toutes if r["statut"] == 200), {**reponse, "statut": 200, "corps_absent": True})
 
     def arrivee(self, url):
         """Adresse finale de la page de départ, redirections suivies dans le HAR (les sauts sont notés)."""
@@ -292,25 +302,42 @@ class Rejeu:
         return url
 
     def servir(self, route):
-        """Gestionnaire de `context.route` : répond depuis le HAR, sinon abandonne la requête."""
-        requete = route.request
+        """Répond depuis le HAR, sinon abandonne la requête. Retourne ce que la demande est devenue."""
+        requete, replis = route.request, self.replis
         methode, url = requete.method.upper(), requete.url
         reponse = self._suivante(methode, url)
         for _ in range(SAUTS_MAX):
             if reponse is None or reponse["statut"] <= 0:
                 self.absentes += 1
-                return route.abort("failed")
+                route.abort("failed")
+                if reponse is not None:
+                    return INACHEVEE
+                cle = (methode, _sans_fragment(url))
+                return PLUS_TARD if any(cle in phase for phase in self._phases[self._phase + 1:]) else INCONNUE
             if reponse["statut"] not in REDIRECTIONS or not reponse["vers"]:
-                return route.fulfill(status=reponse["statut"], headers=self._entetes(reponse), body=reponse["corps"])
+                route.fulfill(status=reponse["statut"], headers=self._entetes(reponse), body=reponse["corps"])
+                return CORPS_VIDE if reponse["corps_absent"] else REPLI if self.replis > replis else SERVIE
             if requete.is_navigation_request():
                 # Le cadre doit prendre l'origine d'arrivée : la page servie y va d'elle-même, requête interceptée.
                 vers = json.dumps(reponse["vers"]).replace("<", "\\u003c")
-                return route.fulfill(status=200, headers={"content-type": "text/html; charset=utf-8"},
-                                     body=f"<!doctype html><title>{escape(url)}</title><script>location.replace({vers})</script>")
+                route.fulfill(status=200, headers={"content-type": "text/html; charset=utf-8"},
+                              body=f"<!doctype html><title>{escape(url)}</title><script>location.replace({vers})</script>")
+                return SERVIE
             self.sauts.append(reponse["vers"])
             methode = methode if reponse["statut"] in (307, 308) else "GET"
-            reponse = self._suivante(methode, reponse["vers"])
-        return route.abort("failed")
+            url = reponse["vers"]
+            reponse = self._suivante(methode, url)
+        route.abort("failed")
+        return INCONNUE
+
+    def enregistrees(self, moment, role):
+        """Réponses de cette page dans l'enregistrement, et celles que le rejeu n'a jamais demandées, par type."""
+        if (moment, role) not in self._ouvertures:
+            return {}
+        reponses = [r for liste in self._phases[self._ouvertures[moment, role]].values() for r in liste]
+        return {"enregistrees": dict(sorted(Counter(r["type"] for r in reponses).items())),
+                "enregistrees_jamais_demandees":
+                    dict(sorted(Counter(r["type"] for r in reponses if not r["demandee"]).items()))}
 
     def _entetes(self, reponse):
         entetes, cookies, maintenant = {}, [], datetime.now(timezone.utc)

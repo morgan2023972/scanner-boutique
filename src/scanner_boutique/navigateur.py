@@ -271,6 +271,7 @@ class _Visite:
         self.ouvertures.append((moment, role, datetime.now(timezone.utc)))
         if self.rejouer:
             self.rejouer.ouvrir(moment, role)
+            self.rejeu.ouvrir_la_page(moment, role)
             self.rejouer.sauts.clear()
             url = self.rejouer.arrivee(url)
         try:

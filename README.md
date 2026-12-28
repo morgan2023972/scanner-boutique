@@ -120,7 +120,9 @@ Le fichier est **allégé**, car GitHub refuse plus de 100 Mo (au-delà de 90 Mo
   fichier valide ; une image devient un PNG uni aux dimensions d'origine, pour que la mise en page ne bouge pas.
 
 `--diagnostic-rejeu` ajoute sur la sortie d'erreur les compteurs du rejeu (requêtes servies, servies par le même chemin,
-absentes…), sans adresse ni contenu : ils se partagent sans montrer la visite.
+absentes…), au total puis page par page (`par_page` : par type de requête, ce qui a été demandé, ce qui a manqué, ce que
+l'enregistrement contient et que le rejeu n'a jamais demandé), sans adresse ni contenu : ils se partagent sans montrer la
+visite.
 
 Pendant l'enregistrement, le fichier s'appelle `visite.har.partiel` ; il prend son nom une fois complet et masqué. Un
 `.partiel` qui reste vient d'un arrêt brutal : **il n'est pas masqué, le supprimer.** Les dates d'expiration des cookies
