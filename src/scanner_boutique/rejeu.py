@@ -178,7 +178,7 @@ def _reponse(entree, corps_lus=None):
     return {"url": url, "statut": statut, "entetes": entetes, "corps": corps,
             "vers": _sans_fragment(urljoin(url, lieu)) if lieu else "", "instant": _instant(entree["startedDateTime"]),
             # Corps absent : réponse vraiment vide, ou que le navigateur n'a pas pu rendre (préchargement tiré du cache).
-            "type": str(entree.get("_resourceType") or "non précisé"), "demandee": False,
+            "type": str(entree.get("_resourceType") or "non précisé"), "demandee": False, "corps_repris": False,
             "corps_absent": statut == 200 and not corps}
 
 
@@ -203,7 +203,7 @@ def _retrouver_les_corps(entrees, perdus):
         if rang in perdus and cle in par_adresse:
             connus = par_adresse[cle]
             reponse["corps"] = next((corps for r, corps in connus if r > rang), connus[-1][1])
-            reponse["corps_absent"] = False
+            reponse["corps_absent"], reponse["corps_repris"] = False, True
 
 
 def lire(chemin):
@@ -258,6 +258,7 @@ class Rejeu:
     def __init__(self, url, entrees, rechargement=None, cookies_acces=(), ouvertures=(), choix=None):
         self.url, self.cookies_acces, self.choix = url, cookies_acces, choix or {}
         limites = [instant for _, instant in ouvertures] or ([rechargement] if rechargement else [])
+        self._limites = limites
         self._ouvertures = {nom: rang for rang, (nom, _) in enumerate(ouvertures, 1)}
         self._phases = [{} for _ in range(len(limites) + 1)]  # réponses par (méthode, adresse)
         self._chemins = [{} for _ in range(len(limites) + 1)]  # les mêmes, adresse sans sa partie « ?… »
@@ -270,6 +271,7 @@ class Rejeu:
         self._rangs = {}
         self.absentes = 0  # demandes sans réponse enregistrée, abandonnées
         self.replis = 0  # demandes servies par une réponse de même chemin
+        self.derniere = None  # ce qui vient d'être servi, sans adresse (diagnostic)
         self.sauts = []  # URL traversées par les redirections, que le navigateur ne demande pas lui-même
 
     def ouvrir(self, moment, role):
@@ -336,7 +338,7 @@ class Rejeu:
         Un préchargement jamais reçu reste en attente, comme à l'enregistrement : un échec ferait passer la page au suivant,
         et leur nombre dépendrait de la vitesse du rejeu.
         """
-        requete, replis = route.request, self.replis
+        requete, replis, self.derniere = route.request, self.replis, None
         methode, url = requete.method.upper(), requete.url
         reponse = self._suivante(methode, url)
         for _ in range(SAUTS_MAX):
@@ -348,6 +350,9 @@ class Rejeu:
                     return INACHEVEE
                 cle = (methode, _sans_fragment(url))
                 return PLUS_TARD if any(cle in phase for phase in self._phases[self._phase + 1:]) else INCONNUE
+            self.derniere = {"statut": reponse["statut"], "type": reponse["type"], "octets": len(reponse["corps"]),
+                             "corps_repris": reponse["corps_repris"], "page": self._page_de(reponse),
+                             "redirection": reponse["statut"] in REDIRECTIONS}
             if reponse["statut"] not in REDIRECTIONS or not reponse["vers"]:
                 route.fulfill(status=reponse["statut"], headers=self._entetes(reponse), body=reponse["corps"])
                 return CORPS_VIDE if reponse["corps_absent"] else REPLI if self.replis > replis else SERVIE
@@ -363,6 +368,11 @@ class Rejeu:
             reponse = self._suivante(methode, url)
         route.abort("failed")
         return INCONNUE
+
+    def _page_de(self, reponse):
+        """Page de l'enregistrement d'où vient cette réponse : « moment page »."""
+        rang = sum(reponse["instant"] >= limite for limite in self._limites)
+        return next((" ".join(nom) for nom, r in self._ouvertures.items() if r == rang), "")
 
     def enregistrees(self, moment, role):
         """Réponses de cette page dans l'enregistrement, et celles que le rejeu n'a jamais demandées, par type."""

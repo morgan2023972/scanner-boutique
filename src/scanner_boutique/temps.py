@@ -7,6 +7,7 @@ Au rejeu, `VisiteRejouee` fixe trois choses, et laisse le navigateur vivre à so
 - l'ordre : les réponses sont servies une par une, dans l'ordre des demandes ;
 - la date : les pages partent de l'instant de l'enregistrement, puis leur heure avance normalement, à la seconde près.
 """
+import re
 import time
 from collections import Counter
 
@@ -16,6 +17,9 @@ ARGUMENTS = ["--js-flags=--random-seed=1"]
 EN_ORDRE = {"document", "script", "stylesheet", "xhr", "fetch"}  # une image, une police ou une vidéo n'exécute rien
 BLOCAGE = 0.03  # au-delà, une requête XHR synchrone en file bloque peut-être la page : elle passe devant
 PATIENCE = 1.0  # secondes laissées à une réponse pour arriver avant de servir la suivante
+RAISON = re.compile(r"net::ERR_[A-Z_]+|csp|mixed-content|origin")  # raisons écrites par le navigateur : aucune adresse
+ETAT = """() => ({elements: document.querySelectorAll('*').length, scripts: document.scripts.length,
+  octets: document.documentElement.outerHTML.length, pret: document.readyState, vide: location.href === 'about:blank'})"""
 ARRET = 2.0  # secondes laissées à la réponse en cours pour s'arrêter, à la fermeture
 CALME = 1.5  # secondes sans demande ni réponse avant de quitter une page : la durée d'observation peut tomber entre deux
 
@@ -87,6 +91,9 @@ class ComptesDePage:
         self.absentes = Counter()  # nombre de demandes par adresse absente : seuls les nombres sont montrés
         self.laissees, self.apres_depart = Counter(), Counter()
         self.impatiences = Counter()
+        self.emises, self.echecs = Counter(), Counter()  # ce que le navigateur dit de lui-même
+        self.documents = []  # réponse enregistrée servie à chaque document : statut, type, taille, page d'origine
+        self.etat = None
         self.file_max = 0
         self.fin = None  # secondes entre l'ouverture et le départ
 
@@ -122,7 +129,9 @@ class ComptesDePage:
                 "adresses_absentes": len(self.absentes),
                 "absente_la_plus_demandee": max(self.absentes.values(), default=0),
                 "laissees_en_file": _par_type(self.laissees.elements()), "file_max": self.file_max,
-                "impatiences": _par_type(self.impatiences.elements())}
+                "impatiences": _par_type(self.impatiences.elements()),
+                "emises_par_le_navigateur": _par_type(self.emises.elements()), "echecs": _par_type(self.echecs.elements()),
+                "documents_servis": self.documents, "etat": self.etat}
 
 
 def _prechargement(requete):
@@ -148,6 +157,8 @@ class VisiteRejouee:
         self._sert = self._ferme = False
         self._activite = time.monotonic()  # dernière demande ou réponse, préchargements exceptés
         self._arrivees = self._erreurs = self._impatiences = 0
+        self._terminees = set()
+        self._annulees = 0  # demandes annulées par la page avant d'être servies
         self._servies = Counter()
         self._debut = time.monotonic()
         ecart = round((time.time() - int(visite.instant.timestamp())) * 1000)
@@ -155,6 +166,8 @@ class VisiteRejouee:
         contexte.route("**/*", self._recevoir)
         contexte.on("requestfinished", self._finie)
         contexte.on("requestfailed", self._finie)
+        contexte.on("request", self._emise)
+        contexte.on("requestfailed", self._echouee)
         page.on("framenavigated", self._document_arrive)
         page.on("pageerror", self._erreur_de_script)
 
@@ -196,6 +209,28 @@ class VisiteRejouee:
 
     def _finie(self, requete):  # Playwright 1.63 refuse une méthode native (set.discard) comme gestionnaire
         self._en_vol.discard(requete)
+        self._terminees.add(requete)
+        # Page rechargée ou cadre retiré : une demande annulée dans la file ne finirait jamais et ferait attendre les autres.
+        for route in [r for r in self._file if r.request == requete]:
+            self._file.remove(route)
+            self._annulees += 1
+            self._abandonner(route)
+
+    def _emise(self, requete):
+        if self._pages:
+            self._pages[-1].emises[requete.resource_type] += 1
+
+    def _echouee(self, requete):
+        if self._pages:
+            raison = str(requete.failure or "")
+            self._pages[-1].echecs[raison if RAISON.fullmatch(raison) else "autre"] += 1
+
+    def noter_l_etat_de_la_page(self):
+        """Ce que contient la page affichée, en nombres : pour comprendre un bandeau qui ne revient pas."""
+        try:
+            self._pages[-1].etat = self._page.evaluate(ETAT)
+        except self._Erreur:
+            pass
 
     def _document_arrive(self, _):
         self._arrivees += 1
@@ -207,6 +242,9 @@ class VisiteRejouee:
         """Une demande arrive ; si aucune autre n'est en train d'être servie, celle-ci vide la file."""
         self._servies[route.request.resource_type] += 1
         if self._ferme:
+            return self._abandonner(route)
+        if route.request in self._terminees:  # annulée avant même d'arriver ici
+            self._annulees += 1
             return self._abandonner(route)
         self._file.append(route)
         self._pages[-1].demander(route.request)
@@ -225,8 +263,11 @@ class VisiteRejouee:
 
     def _repondre(self, route):
         avance = _prechargement(route.request)
+        requete = route.request
         sort = self._visite.servir(route, avance)
-        self._pages[-1].noter(route.request, sort)
+        self._pages[-1].noter(requete, sort)
+        if requete.is_navigation_request() and self._visite.derniere:
+            self._pages[-1].documents.append(self._visite.derniere)
         if avance and sort in rejeu.SANS_REPONSE:
             self._en_attente.append(route)
         if not avance:
@@ -255,6 +296,7 @@ class VisiteRejouee:
         return {"duree_s": round(time.monotonic() - self._debut, 1), "servies": dict(sorted(self._servies.items())),
                 "servies_par_repli": self._visite.replis,
                 "absentes_de_l_enregistrement": self._visite.absentes, "en_file": len(self._file),
+                "annulees_en_file": self._annulees,
                 "laissees_en_file_par_page": self._laissees,
                 "jamais_finies": dict(sorted(Counter(r.resource_type for r in self._en_vol).items())),
                 "impatiences": self._impatiences, "documents_arrives": self._arrivees, "cadres": len(self._page.frames),

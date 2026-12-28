@@ -344,6 +344,8 @@ class _Visite:
             self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)  # la CMP finit de s'installer
         refus = chercher(self.page, attente_bandeau, self.Erreur)[1]
         if refus is None:
+            if self.rejeu:
+                self.rejeu.noter_l_etat_de_la_page()
             raise ErreurAcces(BANDEAU_PERDU)
         try:
             refus.click(timeout=DELAI_CLIC * 1000)
