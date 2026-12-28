@@ -1,12 +1,13 @@
 """V3.1d PB1 : causes d'écart entre rejeux trouvées sur la première vraie visite de quatre pages (28/12/2026)."""
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from boutiques import scan
-from hars import HTML, JS, ecrire, entree, har
+from hars import DEBUT, HTML, JS, ecrire, entree, har
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -150,3 +151,47 @@ def test_un_prechargement_en_attente_ne_laisse_aucune_trace_python(tmp_path):
               " document.head.appendChild(l);")
     r, _ = scan("rejeu-garde", "--rejouer", str(visite(tmp_path, entree(URL, page(chaine), HTML))))
     assert r.code == 1 and r.err == ""
+
+
+# ---------- demandes annulées par la page avant d'être servies ----------
+
+def diagnostic(r):
+    return json.loads(next(l for l in r.err.splitlines() if l.startswith("diagnostic")).removeprefix("diagnostic du rejeu : "))
+
+
+@navigateur
+def test_des_demandes_annulees_dans_la_file_ne_font_pas_attendre_les_suivantes(tmp_path):
+    """Un cadre demande vingt scripts puis est retiré : aucun ne finira, aucun ne doit être attendu."""
+    interieur = ("for (let i = 0; i < 20; i++) { const s = document.createElement(\\\"script\\\");"
+                 " s.src = \\\"https://annule.example/\\\" + i + \\\".js\\\"; document.head.append(s); }")
+    cadre = ("const f = document.createElement('iframe'); document.body.append(f); const d = f.contentDocument;"
+             f" d.open(); d.write(\"<script>{interieur}<\\/script>\"); d.close();"
+             " setTimeout(() => { f.remove(); L('vu.example/a.js'); }, 0);")
+    chemin = visite(tmp_path, entree(URL, page(cadre), HTML),
+                    *[entree(f"https://annule.example/{i}.js", ";", JS) for i in range(20)])
+    r, data = scan("rejeu-garde", "--rejouer", str(chemin), "--diagnostic-rejeu")
+    compteurs = diagnostic(r)
+    assert "vu.example" in contactes(data)
+    assert compteurs["impatiences"] <= 1 and compteurs["annulees_en_file"] > 0
+
+
+@navigateur
+def test_bandeau_non_revenu_le_diagnostic_decrit_la_page_rouverte_sans_adresse(tmp_path):
+    bandeau = "<div id='onetrust-banner-sdk'><button>Tout refuser</button></div>"
+    ouvertures = [("avant", "accueil"), ("avant", "collection"), ("avant", "produit"), ("avant", "panier"), ("refus", "accueil")]
+    chemins = ["", "collections/a", "products/b", "cart", ""]
+    contenu = har(*[entree(URL + c, "<!doctype html><title>b</title>" + (bandeau if i == 0 else "<p>rien"), HTML, secondes=10 * i + 1)
+                    for i, c in enumerate(chemins)], rechargement=None, neutres=None)
+    contenu["log"]["_scanner_boutique"].update(
+        ouvertures=[{"moment": m, "role": r, "instant": (DEBUT + timedelta(seconds=10 * i)).isoformat()}
+                    for i, (m, r) in enumerate(ouvertures)],
+        pages={r: {"adresse": URL + c, "supposee": False} for (_, r), c in list(zip(ouvertures, chemins))[1:4]})
+    r, _ = scan("rejeu-garde", "--rejouer", str(ecrire(tmp_path / "v.har", contenu)), "--diagnostic-rejeu")
+    assert r.code == 2 and "le bandeau n'est pas revenu" in r.err
+    compteurs = diagnostic(r)
+    refus = compteurs["par_page"][-1]
+    servi, = refus["documents_servis"]
+    assert refus["moment"] == "refus" and servi["statut"] == 200 and servi["page"] == "refus accueil" and servi["octets"] > 0
+    assert refus["etat"]["vide"] is False and refus["etat"]["scripts"] == 0 and refus["etat"]["elements"] > 3
+    assert refus["emises_par_le_navigateur"] == {"document": 1} and refus["echecs"] == {}
+    assert not any(mot in json.dumps(compteurs) for mot in ("example", "exemple", "http"))
