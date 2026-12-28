@@ -32,7 +32,7 @@ def test_SB1_requete_vers_meta_pixel_code_1():
     assert r.code == 1 and data["code_sortie"] == 1
     assert avant(data)["trouvailles"] == [{
         "type": "requete", "hote": "connect.facebook.net", "url": "https://connect.facebook.net/fr_FR/fbevents.js",
-        "traceur": "Meta Pixel", "categorie": "tiers"}]
+        "traceur": "Meta Pixel", "categorie": "tiers", "pages": ["accueil"]}]
     assert avant(data)["statut"] == "fait"
 
 

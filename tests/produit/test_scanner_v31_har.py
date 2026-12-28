@@ -56,12 +56,15 @@ def test_SG3_visite_enregistree_puis_rejouee_a_l_identique(tmp_path, boutique, o
 
 
 @navigateur
-def test_SG3a_le_har_contient_les_deux_visites_et_l_url_saisie(tmp_path):
+def test_SG3a_le_har_contient_les_trois_ouvertures_de_l_accueil_et_l_url_saisie(tmp_path):
     chemin = tmp_path / "visite.har"
     scan("refus-ignore", "--enregistrer", str(chemin))
     log = json.loads(chemin.read_bytes().decode("utf-8"))["log"]
     pages = [e for e in log["entries"] if e["request"]["url"] == URL]
-    assert len(pages) == 2 and all("Bandeau OneTrust" in p["response"]["content"]["text"] for p in pages)
+    # Avant, réouverture pour refuser, après. Le même document n'est écrit qu'une fois ; les suivants y renvoient.
+    assert len(pages) == 3 and "Bandeau OneTrust" in pages[0]["response"]["content"]["text"]
+    premier = log["entries"].index(pages[0])
+    assert [p["response"]["content"]["_scanner_boutique"] for p in pages[1:]] == [{"identique_a": premier}] * 2
     assert log["_scanner_boutique"]["url"] == URL and log["_scanner_boutique"]["rechargement"]
 
 
@@ -118,7 +121,7 @@ def test_rejeu_redirections_suivies_dans_le_har_et_sauts_comptes(tmp_path):
         entree("https://deux.example/b.js", 'document.cookie = "venu_de_deux=1; path=/";', JS, binaire=True),
         entree("https://cadre.example/x", "", ("location", "/y"), statut=302),
         entree("https://cadre.example/y", '<script src="https://trois.example/c.js"></script>', HTML),
-        entree("https://trois.example/c.js", "", JS)))
+        entree("https://trois.example/c.js", "", JS), neutres="https://www.exemple.test/"))
     r, data = rejouer(chemin)
     assert r.code == 1 and data["erreurs"] == [] and data["url"] == URL
     assert avant(data)["hotes_contactes"] == ["cadre.example", "deux.example", "exemple.test", "trois.example",

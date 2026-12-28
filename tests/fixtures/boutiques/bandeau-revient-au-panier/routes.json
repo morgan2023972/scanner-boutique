@@ -1,0 +1,22 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Boutique</title><body><a href=\"/collections/soins\">Soins</a><a href=\"/products/creme\">Crème</a><script>function poser(c) { document.cookie = c + '; domain=.exemple.test; path=/'; }var choix = /OptanonAlertBoxClosed=/.test(document.cookie);if (!choix) { var d = document.createElement('div'); d.id = 'onetrust-banner-sdk'; d.innerHTML = '<button>Tout refuser</button>'; d.firstChild.onclick = function () { poser('OptanonAlertBoxClosed=oui'); d.remove(); }; document.body.appendChild(d); }</script><script>poser('_fbp=1');</script>",
+      "type": "text/html; charset=utf-8"
+    },
+    "https://exemple.test/collections/soins": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Boutique</title><body>",
+      "type": "text/html; charset=utf-8"
+    },
+    "https://exemple.test/products/creme": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Boutique</title><body>",
+      "type": "text/html; charset=utf-8"
+    },
+    "https://exemple.test/cart": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Boutique</title><body><script>function poser(c) { document.cookie = c + '; domain=.exemple.test; path=/'; }var choix = /OptanonAlertBoxClosed=/.test(document.cookie);if (true) { var d = document.createElement('div'); d.id = 'onetrust-banner-sdk'; d.innerHTML = '<button>Tout refuser</button>'; d.firstChild.onclick = function () { poser('OptanonAlertBoxClosed=oui'); d.remove(); }; document.body.appendChild(d); }</script>",
+      "type": "text/html; charset=utf-8"
+    }
+  },
+  "vides": []
+}

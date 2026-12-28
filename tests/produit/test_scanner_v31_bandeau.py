@@ -19,7 +19,7 @@ CLIC = "le clic sur le refus a échoué"
 
 def bandeau(type_, refus, demande=None):
     return {"statut": "fait", "detecte": type_ is not None, "type": type_, "refus_premier_niveau": refus,
-            "demande_par_shopify": demande}
+            "demande_par_shopify": demande, "page": "accueil" if type_ else None}
 
 
 def impossible(raison):
@@ -39,7 +39,7 @@ def test_SC0_region_hors_du_pays_declare_code_2_sans_aucun_clic():
     assert r.err == f"erreur : {ECART}\n"
     assert data["region_mesuree"] == "MQ" and data["pays"] == "FR"
     assert data["bandeau"] == {"statut": "impossible", "raison": ECART, "detecte": None, "type": None,
-                               "refus_premier_niveau": None, "demande_par_shopify": False}
+                               "refus_premier_niveau": None, "demande_par_shopify": False, "page": None}
     assert data["phases"]["apres_refus"] == impossible(ECART) and data["constats"] == []
     assert trouvailles(data) == [("requete", "connect.facebook.net")]  # la phase avant consentement est gardée
     assert not any("clic.gif" in u for u in r.journal["demandes"])
@@ -49,7 +49,7 @@ def test_SC0_region_hors_du_pays_declare_code_2_sans_aucun_clic():
 def test_SC0_en_texte_les_trouvailles_et_l_avertissement_sont_affiches():
     r = lancer("region-refus", *RAPIDE, "--pays", "FR")
     assert r.code == 2 and r.err == f"erreur : {ECART}\n"
-    assert "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers)\n" in r.out
+    assert "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers) [accueil]\n" in r.out
     assert f"[bandeau] impossible : {ECART} (demandé par Shopify : non)\n" in r.out
 
 

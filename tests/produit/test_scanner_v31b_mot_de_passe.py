@@ -155,7 +155,7 @@ def test_securite_le_har_masque_le_cookie_d_acces_et_se_rejoue_sans_mot_de_passe
     brut = chemin.read_bytes()
     assert JETON.encode() not in brut and b"_shopify_essential" in brut
     adresses = [e["request"]["url"] for e in json.loads(brut)["log"]["entries"]]
-    assert adresses.count(URL) == 2 and URL + "password" not in adresses  # la visite autorisée, rien d'autre
+    assert adresses.count(URL) == 3 and URL + "password" not in adresses  # la visite autorisée, rien d'autre
     for _ in range(2):
         rejeu, data = scan("rejeu-garde", "--rejouer", str(chemin))
         assert rejeu.journal["demandes"] == [] and rejeu.out == direct.out and rejeu.code == direct.code
