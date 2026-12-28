@@ -1,29 +1,36 @@
 """Le seul module qui pilote Chromium (Playwright, importé à l'appel).
 
-Une seule visite, aucune nouvelle tentative, aucun contournement (agent utilisateur d'origine, pas de captcha).
+Une seule visite de quatre pages (accueil, collection, fiche produit, panier vide), aucune nouvelle tentative, aucun
+contournement (agent utilisateur d'origine, pas de captcha). Chaque page s'ouvre par son adresse, dans le même onglet ; la
+première page en échec arrête la visite. Le seul clic est celui du refus : rien n'est ajouté au panier.
 On attend `domcontentloaded` (l'événement `load` peut ne jamais arriver : flux ouverts), puis une observation de durée
 fixe. Les requêtes sont captées au niveau du contexte (pages, iframes, bacs à sable des pixels), les cookies aussi.
-Si un bandeau offre un refus visible, protocole « refuser, effacer, recharger » : clic, effacement de tous les cookies
-sauf ceux du choix, retour sur la même page, nouvelle observation.
+Si un bandeau offre un refus visible, protocole « refuser, effacer, recharger », une fois les quatre pages vues : la page
+du bandeau est rouverte le temps du clic (rien n'y est relevé), tous les cookies sont effacés sauf ceux du choix, puis les
+quatre pages sont revues.
 Boutique protégée de l'utilisateur (`mot_de_passe` fourni) : la page de mot de passe est remplie dans un contexte à part,
 jamais enregistré ; la visite repart dans un contexte neuf qui ne reçoit que le cookie d'accès.
 Toute impossibilité d'accès devient une ErreurAcces dont le message est celui du scan.
 """
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 
 from scanner_boutique import catalogue, classement, rejeu, temps
 from scanner_boutique.bandeau import chercher
-from scanner_boutique.classement import Observation
+from scanner_boutique.classement import Observation, Page
+from scanner_boutique.pages import ACCUEIL, ROLES, choisir, durees, hote
 
 DELAI_CLIC = 5.0  # secondes pour que le clic de refus aboutisse
 PAUSE_APRES_CLIC = 3.0  # secondes laissées à la CMP pour écrire le choix (au plus la durée d'observation)
-PAUSE_AVANT_EFFACEMENT = 0.5  # secondes sur une page vide : les dernières réponses de la page quittée arrivent
+PAUSE_ENTRE_PAGES = 0.5  # secondes sur une page vide : les dernières réponses de la page quittée arrivent
 LOCALES = {"FR": "fr-FR"}  # pays déclaré -> langue du navigateur : une CMP choisit ses libellés d'après elle
 
 CLIC_IMPOSSIBLE = "le clic sur le refus a échoué"
 CHOIX_PERDU = "choix non conservé après effacement (bandeau réaffiché)"
 RECHARGEMENT = "échec du rechargement après refus"
+REOUVERTURE = "échec de la réouverture de la page du bandeau"
+BANDEAU_PERDU = "le bandeau n'est pas revenu quand sa page a été rouverte pour refuser"
 
 MOT_DE_PASSE_REFUSE = "mot de passe refusé par la boutique"
 FORMULAIRE_ABSENT = "formulaire de mot de passe introuvable"
@@ -55,7 +62,8 @@ LIRE_PAGE = """() => {
     const d = p.shouldShowBanner();
     demande = typeof d === 'boolean' ? d : null;
   } catch (e) { demande = null; }
-  return {titre: document.title || '', url: location.href, region: region, demande: demande,
+  const liens = [...document.querySelectorAll('a[href]')].map((a) => String(a.href));
+  return {titre: document.title || '', url: location.href, region: region, demande: demande, liens: liens,
           shopify: typeof window.Shopify !== 'undefined'};
 }"""
 
@@ -65,10 +73,12 @@ class ErreurAcces(Exception):
 
 
 def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", attente_bandeau=5.0, enregistrer=None,
-             rejouer=None, mot_de_passe=None, diagnostic=None):
+             rejouer=None, mot_de_passe=None, diagnostic=None, imposees=None, observation_courte=None, avertir=None):
     """Visite `url` ; durées en secondes ; `preparer_contexte(context)` sert aux tests.
 
     `enregistrer` : chemin du HAR à écrire ; `rejouer` : Rejeu à la place du réseau.
+    `imposees` : {rôle: adresse} des pages choisies par l'utilisateur. `observation_courte` : durée pour la collection et
+    le panier (défaut : la moitié). `avertir` : fonction qui reçoit un message sans effet sur le résultat.
     `diagnostic` : fonction qui reçoit les compteurs du rejeu, même s'il échoue.
     `mot_de_passe` : seulement pour la boutique de développement de l'utilisateur ; utilisé si `url` mène à /password.
     """
@@ -100,17 +110,22 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                                          if enregistrer else {}))
                     if cookies_acces:
                         contexte.add_cookies(cookies_acces)
-                    visite = _Visite(contexte, delai, duree_observation, rejouer, mot_de_passe is not None,
+                    visite = _Visite(contexte, delai, durees(duree_observation, observation_courte), rejouer,
+                                     mot_de_passe is not None,
                                      classement.ACCES_MOT_DE_PASSE if cookies_acces else classement.ACCES_PUBLIC)
                     try:
-                        return visite.faire(url, pays, attente_bandeau)
+                        return visite.faire(url, pays, attente_bandeau, imposees or {})
                     finally:
                         if diagnostic is not None and rejouer:
                             diagnostic(visite.rejeu.diagnostic())
                         contexte.close()  # c'est la fermeture du contexte qui écrit le HAR
                         if enregistrer:
-                            rejeu.completer(brut, url, visite.rechargement, cookies_acces)
+                            rejeu.completer(brut, url, visite.rechargement, cookies_acces, visite.ouvertures, visite.choix)
                             rejeu.publier(brut, enregistrer)
+                            poids = Path(enregistrer).stat().st_size
+                            if poids > rejeu.POIDS_MAX and avertir is not None:
+                                avertir(f"visite enregistrée de {poids / 10**6:.0f} Mo : GitHub refuse un fichier de "
+                                        "plus de 100 Mo")
 
                 observation = visiter(rejouer.cookies_acces if rejouer else ())
                 if mot_de_passe is None or classement.verifier_acces(observation) != classement.PROTEGEE:
@@ -160,30 +175,102 @@ def _entrer(contexte, url, page_mot_de_passe, mot_de_passe, delai):
 
 
 class _Visite:
-    def __init__(self, contexte, delai, duree_observation, rejouer, abreger_mot_de_passe, acces):
+    def __init__(self, contexte, delai, durees_, rejouer, abreger_mot_de_passe, acces):
         from playwright.sync_api import Error, TimeoutError
         self.Erreur, self.Delai = Error, TimeoutError
-        self.contexte, self.delai, self.duree, self.rejouer = contexte, delai, duree_observation, rejouer
+        self.contexte, self.delai, self.rejouer = contexte, delai, rejouer
+        self.durees, self.duree = durees_, durees_[ACCUEIL]
         self.abreger_mot_de_passe, self.acces = abreger_mot_de_passe, acces
         self.rechargement = None
+        self.ouvertures = []  # (moment, rôle, instant) de chaque page ouverte : le rejeu range les réponses d'après elles
+        self.choix = {}  # adresse retenue par rôle : le rejeu ouvre les mêmes pages
+        self.derniere = None  # observation de la page affichée
         self.requetes = []
         contexte.on("request", lambda requete: self.requetes.append(requete.url))
         self.page = contexte.new_page()
         self.rejeu = temps.VisiteRejouee(contexte, self.page, rejouer) if rejouer else None
 
-    def faire(self, url, pays, attente_bandeau):
-        observation = self._charger(url)
-        if classement.verifier_acces(observation) or classement.ecart_region(pays, observation.region):
+    def faire(self, url, pays, attente_bandeau, imposees):
+        observation = self._observer("avant", ACCUEIL, url)
+        if classement.verifier_acces(observation):
             return observation
-        observation.bandeau, refus = chercher(self.page, attente_bandeau, self.Erreur)
-        if refus is not None:
-            self._refuser(observation, refus)
+        observation.pages = [Page(ACCUEIL, url)]
+        if (ecart := classement.ecart_region(pays, observation.region)):
+            self._abandonner(observation.pages, ecart)
+            return observation
+        observation.bandeau, _ = chercher(self.page, attente_bandeau, self.Erreur)
+        self._voir_les_autres_pages(url, observation, attente_bandeau, imposees)
+        if any(page.statut == classement.ECHEC for page in observation.pages):
+            return observation
+        if observation.bandeau.refus_premier_niveau:
+            self._refuser(observation, attente_bandeau)
         return observation
 
-    def _charger(self, url):
-        """Une navigation puis l'observation ; ne relève que les requêtes parties depuis cet appel."""
+    # ---------- avant tout choix ----------
+
+    def _voir_les_autres_pages(self, url, observation, attente_bandeau, imposees):
+        pages, liens = observation.pages, list(observation.liens)
+        hotes = {hote(url), hote(observation.url_finale)} - {""}
+        for role in ROLES[1:]:
+            if self.rejouer and role in self.rejouer.choix:
+                choix = self.rejouer.choix[role]
+            else:
+                choix = choisir(role, observation.url_finale, liens, hotes, imposees)
+            self.choix[role] = choix
+            page = Page(role, choix and choix.adresse)
+            pages.append(page)
+            if choix is None:
+                page.statut = classement.SANS_OBJET
+                continue
+            try:
+                vue = self._observer("avant", role, choix.adresse)
+                if choix.supposee and vue.statut == 404:
+                    page.adresse, page.statut = None, classement.SANS_OBJET
+                    continue
+                self._juger(vue)
+            except ErreurAcces as e:
+                page.echouer(str(e))
+                self._abandonner(pages, classement.NON_VISITEE)
+                return
+            page.avant = vue
+            liens += vue.liens
+            if not observation.bandeau.detecte:
+                observation.bandeau, _ = chercher(self.page, attente_bandeau, self.Erreur)
+                observation.page_du_bandeau = role
+
+    @staticmethod
+    def _abandonner(pages, raison):
+        pages += [Page(role, None, classement.ECHEC, raison) for role in ROLES[len(pages):]]
+
+    @staticmethod
+    def _juger(vue):
+        """Une page de la boutique, hors accueil, doit être servie et ne pas être un défi anti-robot."""
+        if vue.statut is not None and vue.statut >= 400 and vue.statut not in classement.STATUTS_REFUS:
+            raise ErreurAcces(f"page introuvable ou en erreur (HTTP {vue.statut})")
+        if (message := classement.verifier_acces(vue)):
+            raise ErreurAcces(message)
+
+    # ---------- ouvrir et observer une page ----------
+
+    def _quitter(self):
+        """Page vide : les scripts de la page quittée s'arrêtent, ses derniers cookies lui sont encore attribués."""
+        if self.page.url == "about:blank":
+            return
+        if self.rejeu:
+            self.rejeu.quitter_la_page()
+        self.page.goto("about:blank")
+        self.page.wait_for_timeout(PAUSE_ENTRE_PAGES * 1000)
+        if self.derniere is not None:
+            self.derniere.cookies += self.contexte.cookies()
+            self.derniere = None
+
+    def _ouvrir(self, moment, role, url):
+        """Une navigation, jamais retentée. Retourne le statut HTTP ; les requêtes et les sauts repartent de zéro."""
+        self._quitter()
         self.requetes.clear()
+        self.ouvertures.append((moment, role, datetime.now(timezone.utc)))
         if self.rejouer:
+            self.rejouer.ouvrir(moment, role)
             self.rejouer.sauts.clear()
             url = self.rejouer.arrivee(url)
         try:
@@ -191,33 +278,40 @@ class _Visite:
         except self.Delai:
             raise ErreurAcces("délai dépassé") from None
         except self.Erreur:
-            raise ErreurAcces("boutique injoignable") from None
-        statut = reponse.status if reponse is not None else None
+            raise ErreurAcces("boutique injoignable" if role == ACCUEIL else "page injoignable") from None
+        return reponse.status if reponse is not None else None
+
+    def _observer(self, moment, role, url):
+        """Ouvre une page puis l'observe ; ne relève que les requêtes parties depuis cet appel."""
+        statut = self._ouvrir(moment, role, url)
         # Rien à observer sur la page de mot de passe si on va la remplir.
         remplir = self.abreger_mot_de_passe and classement.est_page_mot_de_passe(self.page.url)
         if (statut is None or statut < 400) and not remplir:
-            self.page.wait_for_timeout(self.duree * 1000)
+            self.page.wait_for_timeout(self.durees[role] * 1000)
         try:
             lu = self.page.evaluate(LIRE_PAGE)
         except self.Erreur:
-            lu = {"titre": "", "url": self.page.url, "region": "", "demande": None, "shopify": False}
+            lu = {"titre": "", "url": self.page.url, "region": "", "demande": None, "shopify": False, "liens": []}
         sauts = self.rejouer.sauts if self.rejouer else []
-        return Observation(statut=statut, url_finale=lu["url"], titre=lu["titre"], requetes=[*self.requetes, *sauts],
-                           cookies=self.contexte.cookies(), region=lu["region"], shopify=lu["shopify"],
-                           demande_par_shopify=lu["demande"], acces=self.acces)
+        self.derniere = Observation(
+            statut=statut, url_finale=lu["url"], titre=lu["titre"], requetes=[*self.requetes, *sauts],
+            cookies=self.contexte.cookies(), region=lu["region"], shopify=lu["shopify"], demande_par_shopify=lu["demande"],
+            acces=self.acces, liens=lu["liens"])
+        return self.derniere
 
-    def _refuser(self, observation, refus):
-        """Refuser, effacer, recharger : remplit `observation.apres`, ou `echec_refus` si l'une des étapes échoue."""
+    # ---------- refuser, effacer, recharger ----------
+
+    def _refuser(self, observation, attente_bandeau):
+        """Remplit `apres` pour chaque page, ou `echec_refus` si le refus ou le rechargement de l'accueil échoue."""
         try:
-            refus.click(timeout=DELAI_CLIC * 1000)
-        except self.Erreur:
-            observation.echec_refus = CLIC_IMPOSSIBLE
+            self._cliquer(observation, attente_bandeau)
+        except ErreurAcces as e:
+            observation.echec_refus = str(e)
             return
         try:
             self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)
             # Page vide avant d'effacer : un script de la page quittée ne peut plus reposer de cookie.
-            self.page.goto("about:blank")
-            self.page.wait_for_timeout(PAUSE_AVANT_EFFACEMENT * 1000)
+            self._quitter()
             choix = [c for c in self.contexte.cookies() if c["name"] in classement.cookies_gardes(self.acces)]
             self.contexte.clear_cookies()
             if choix:
@@ -225,16 +319,56 @@ class _Visite:
             self.rechargement = datetime.now(timezone.utc)
             if self.rejouer:
                 self.rejouer.recharger()
-            apres = self._charger(urldefrag(observation.url_finale).url)
-            if (message := classement.verifier_acces(apres)):
-                raise ErreurAcces(message)
-            if chercher(self.page, 0, self.Erreur)[0].refus_premier_niveau:
-                observation.echec_refus = CHOIX_PERDU
-                return
-        except ErreurAcces as e:
-            observation.echec_refus = f"{RECHARGEMENT} : {e}"
-            return
         except self.Erreur as e:
             observation.echec_refus = f"{RECHARGEMENT} : {str(e).splitlines()[0]}"
             return
-        observation.apres = apres
+        self._revoir_les_pages(observation)
+
+    def _cliquer(self, observation, attente_bandeau):
+        """Clique sur le refus, sur la page où le bandeau est apparu : rouverte, sauf si elle est encore affichée."""
+        role = observation.page_du_bandeau
+        page = next(p for p in observation.pages if p.role == role)
+        self.derniere = None  # ce qui suit le clic n'appartient plus à la phase avant consentement
+        if role != self.ouvertures[-1][1]:
+            self._quitter()
+            try:
+                self._ouvrir("refus", role, urldefrag(observation.url_finale).url if role == ACCUEIL else page.adresse)
+            except ErreurAcces as e:
+                raise ErreurAcces(f"{REOUVERTURE} : {e}") from None
+            chercher(self.page, self.duree + attente_bandeau, self.Erreur)
+            self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)  # la CMP finit de s'installer
+        refus = chercher(self.page, attente_bandeau, self.Erreur)[1]
+        if refus is None:
+            raise ErreurAcces(BANDEAU_PERDU)
+        try:
+            refus.click(timeout=DELAI_CLIC * 1000)
+        except self.Erreur:
+            raise ErreurAcces(CLIC_IMPOSSIBLE) from None
+
+    def _revoir_les_pages(self, observation):
+        """Les mêmes pages, dans le même ordre. La première en échec arrête la visite ; les précédentes sont gardées."""
+        a_revoir = [page for page in observation.pages if page.statut == classement.FAIT]
+        for rang, page in enumerate(a_revoir):
+            accueil = page.role == ACCUEIL
+            try:
+                vue = self._observer("apres", page.role,
+                                     urldefrag(observation.url_finale).url if accueil else page.adresse)
+                self._juger(vue)
+                revenu = chercher(self.page, 0, self.Erreur)[0].refus_premier_niveau
+            except (ErreurAcces, self.Erreur) as e:
+                message = str(e).splitlines()[0]
+                page.echouer(classement.APRES_LE_REFUS + message)
+                for suivante in a_revoir[rang + 1:]:
+                    suivante.echouer(classement.APRES_LE_REFUS + classement.NON_VISITEE)
+                if accueil:
+                    observation.echec_refus = f"{RECHARGEMENT} : {message}"
+                return
+            if revenu:  # la boutique a oublié le choix : rien de ce qui suit le refus ne peut lui être reproché
+                observation.echec_refus, observation.apres = CHOIX_PERDU, None
+                for vue_ in observation.pages:
+                    vue_.apres = None
+                return
+            if accueil:
+                observation.apres = vue
+            else:
+                page.apres = vue

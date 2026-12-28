@@ -78,6 +78,7 @@ class VisiteRejouee:
     def __init__(self, contexte, page, visite):
         self._page, self._visite = page, visite
         self._file, self._en_vol = [], set()  # demandes à servir, réponses en cours d'arrivée
+        self._laissees = []  # demandes encore en file au moment de quitter chaque page
         self._sert = False
         self._arrivees = self._erreurs = self._impatiences = 0
         self._servies = Counter()
@@ -85,10 +86,19 @@ class VisiteRejouee:
         ecart = round((time.time() - int(visite.instant.timestamp())) * 1000)
         contexte.add_init_script(FIGER.replace("ECART", str(ecart)))
         contexte.route("**/*", self._recevoir)
-        contexte.on("requestfinished", self._en_vol.discard)
-        contexte.on("requestfailed", self._en_vol.discard)
+        contexte.on("requestfinished", self._finie)
+        contexte.on("requestfailed", self._finie)
         page.on("framenavigated", self._document_arrive)
         page.on("pageerror", self._erreur_de_script)
+
+    def quitter_la_page(self):
+        """Abandonne les demandes encore en file : servies plus tard, elles prendraient les réponses de la page suivante."""
+        self._laissees.append(len(self._file))
+        while self._file:
+            self._file.pop(0).abort("failed")
+
+    def _finie(self, requete):  # Playwright 1.63 refuse une méthode native (set.discard) comme gestionnaire
+        self._en_vol.discard(requete)
 
     def _document_arrive(self, _):
         self._arrivees += 1
@@ -131,6 +141,7 @@ class VisiteRejouee:
         return {"duree_s": round(time.monotonic() - self._debut, 1), "servies": dict(sorted(self._servies.items())),
                 "servies_par_repli": self._visite.replis,
                 "absentes_de_l_enregistrement": self._visite.absentes, "en_file": len(self._file),
+                "laissees_en_file_par_page": self._laissees,
                 "jamais_finies": dict(sorted(Counter(r.resource_type for r in self._en_vol).items())),
                 "impatiences": self._impatiences, "documents_arrives": self._arrivees, "cadres": len(self._page.frames),
                 "ouvriers_actifs": len(self._page.workers), "erreurs_de_script": self._erreurs}

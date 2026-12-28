@@ -1,7 +1,7 @@
 # scanner-boutique
 
-Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** une
-boutique dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
+Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** quatre
+pages d'une boutique (accueil, collection, fiche produit, panier vide) dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
 **bandeau** (natif de Shopify compris), puis phase **après refus**. Sortie texte et JSON, écriture dans un dossier de
 rapport commun avec l'analyseur, enregistrement et rejeu hors ligne d'une visite. L'inventaire des pixels Shopify arrive
 en V3.2.
@@ -10,6 +10,7 @@ en V3.2.
 
 ```
 scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation S]
+                       [--observation-courte S] [--page-collection URL] [--page-produit URL]
                        [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
                        [--boutique-protegee] [--enregistrer FICHIER.har | --rejouer FICHIER.har]
 ```
@@ -17,10 +18,12 @@ scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation
 Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; installé : `pip install .` puis
 `scanner-boutique <url> ...` (Chromium : `python -m playwright install chromium`).
 
-- Une seule visite, sans nouvelle tentative ni contournement : pas de faux agent utilisateur, pas de captcha. Un seul
-  rechargement, et seulement si un bouton de refus a été cliqué.
+- Une seule visite, sans nouvelle tentative ni contournement : pas de faux agent utilisateur, pas de captcha. Les pages ne
+  sont revues que si un bouton de refus a été cliqué.
 - On attend `domcontentloaded`, jamais `load` (qui peut ne jamais arriver : flux ouverts). `--delai` (45 s par défaut)
-  borne l'attente du document ; `--observation` (30 s par défaut) fixe l'observation qui suit. Les tests les réduisent.
+  borne l'attente du document ; `--observation` (30 s par défaut) fixe l'observation qui suit sur l'accueil et la
+  fiche produit ; `--observation-courte` (par défaut la moitié, soit 15 s) celle de la collection et du panier. Les tests
+  les réduisent. Une visite avec refus dure environ 3 min 30.
 - Les requêtes et les cookies sont captés au niveau du **contexte** du navigateur : iframes et bacs à sable des pixels
   Shopify compris. Un traceur est aussi nommé **par son nom de cookie**, même sans requête vers l'éditeur.
 - Un hôte est « de la boutique » s'il est l'hôte saisi (sans `www.`), l'hôte final, ou l'un de leurs sous-domaines.
@@ -31,9 +34,24 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
 - Sortie texte par défaut (une ligne par trouvaille, les autres cookies de la boutique, puis un résumé) ; `--json` écrit
   `scan.json` sur la sortie standard. UTF-8, fins de ligne LF. La seule date est le champ `date` (`--date` pour les tests).
 
+### Les quatre pages
+
+Accueil, collection, fiche produit, panier : toujours dans cet ordre, dans le même onglet, chacune ouverte par son adresse. Le
+seul clic est celui du refus ; rien n'est ajouté au panier.
+
+- La collection et la fiche sont les premiers liens `/collections/<nom>` et `/products/<nom>` du document, sur le domaine de la
+  boutique (avec ou sans `www.`, préfixe de langue et `/collections/<nom>/products/<nom>` admis), sans leur partie « ?… ». La
+  fiche est cherchée sur l'accueil, puis sur la collection. Sans lien de collection, `/collections/all` est essayée.
+- `--page-collection` et `--page-produit` imposent une adresse complète. Invalide ou d'un autre domaine : code 2 avant toute visite.
+- Page introuvable faute de lien (ou `/collections/all` en 404) : statut `sans_objet` et constat « aucune collection trouvée » ou
+  « aucune fiche produit trouvée ». Ces deux constats ne donnent pas le code 1.
+- Une page qui ne se charge pas (délai, erreur HTTP, défi anti-robot) arrête la visite : code 2, « visite incomplète », sans nouvelle
+  tentative. Les pages suivantes sont en `echec`, « non visitée ». Les trouvailles des pages déjà vues restent affichées.
+
 ### Le bandeau
 
-Le bandeau est cherché après l'observation, puis pendant `--attente-bandeau` (5 s par défaut), dans tous les cadres et les
+Le bandeau est cherché sur l'accueil, puis sur chaque page suivante tant qu'aucun n'a été vu : après l'observation, puis
+pendant `--attente-bandeau` (5 s par défaut), dans tous les cadres et les
 racines fantômes ouvertes. C'est soit un conteneur de CMP connu (id exact) dont un contenu est visible, soit un bouton
 visible dont le texte **entier** est un libellé de refus ou d'acceptation des listes fermées de `catalogue.py` (casse,
 espaces et flèche finale ignorés) : le `type` est alors `inconnu`. Les boutons du bandeau natif de Shopify sont reconnus à
@@ -42,10 +60,11 @@ refus présent mais caché ne compte pas comme un refus au premier niveau.
 
 ### Après le refus : refuser, effacer, recharger
 
-Si un refus est visible : clic, effacement de tous les cookies sauf ceux du choix (`_shopify_cmp`, `_tracking_consent`,
-`OptanonConsent`, `OptanonAlertBoxClosed`, `CookieConsent`, `_pandectes_gdpr`), retour sur la même page, nouvelle
-observation de même durée. Un cookie de traceur **reposé** est une trouvaille de la phase `apres_refus` (code 1). Les hôtes
-encore contactés sont listés pour information, sans code 1. Si le bandeau revient avec son refus, la boutique a oublié
+Le refus vient après les quatre pages. Si un refus est visible, la page du bandeau est rouverte, le temps de cliquer (sauf si
+c'est le panier, encore affiché) : rien de ce qui s'y passe n'est relevé. Puis : clic, effacement de tous les cookies sauf ceux du choix (`_shopify_cmp`, `_tracking_consent`,
+`OptanonConsent`, `OptanonAlertBoxClosed`, `CookieConsent`, `_pandectes_gdpr`), et les quatre pages sont
+revues dans le même ordre, avec les mêmes durées. Un cookie de traceur **reposé** est une trouvaille de la phase `apres_refus` (code 1). Les hôtes
+encore contactés sont listés pour information, sans code 1. Si le bandeau revient avec son refus, sur n'importe quelle page, la boutique a oublié
 le choix (cookie d'une CMP inconnue, effacé avec le reste) : la phase est `impossible`, code 2, jamais une accusation.
 
 ### Sa boutique de développement, protégée par mot de passe
@@ -76,7 +95,8 @@ Remove-Item Env:SCANNER_MOT_DE_PASSE
 
 ### Enregistrer et rejouer
 
-`--enregistrer visite.har` écrit la visite complète (avant, clic, rechargement), sans jamais écraser un fichier.
+`--enregistrer visite.har` écrit la visite complète (les quatre pages, avant puis après le refus) dans un seul fichier, sans
+jamais écraser un fichier.
 `--rejouer visite.har` la rejoue **hors ligne**, sans adresse à donner (elle est dans le fichier) : chaque requête reçoit la
 réponse enregistrée, une requête absente du fichier est abandonnée, et Chromium est lancé sans résolution de nom ni
 proxy. Donner au rejeu le même `--pays` qu'à l'enregistrement. Un rejeu dure aussi longtemps que la visite.
@@ -84,10 +104,20 @@ proxy. Donner au rejeu le même `--pays` qu'à l'enregistrement. Un rejeu dure a
 Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`), aux limites près dites dans « Limites connues ».
 **Au rejeu seulement**, ce qui varie d'une visite à l'autre est fixé ; en direct, tout reste naturel :
 
+- chaque page reçoit les réponses enregistrées pour elle, à défaut celles d'une page précédente, jamais d'une page suivante ;
 - le hasard (`Math.random`, `crypto`) donne toujours les mêmes tirages ;
 - les réponses sont servies une par une, dans l'ordre des demandes ;
 - l'heure des pages part de celle de l'enregistrement et avance à la seconde près ;
 - une adresse qui porte une heure ou un tirage après le « ? » reçoit la réponse enregistrée pour le même chemin.
+
+Les adresses des pages sont dans le fichier : `--page-collection` et `--page-produit` ne vont pas avec `--rejouer`. Une visite de
+la V3.1, qui n'a que l'accueil, se rejoue encore, mais les autres pages sont en `echec` et le code est 2.
+
+Le fichier est **allégé**, car GitHub refuse plus de 100 Mo (au-delà de 90 Mo, un avertissement s'affiche) :
+
+- un corps de plus de 1 Ko qui revient (un script commun aux quatre pages) n'est écrit qu'une fois ;
+- le contenu des images, polices, vidéos et sons de plus de 1 Ko n'est pas gardé, SVG excepté. Au rejeu, chacun reçoit un petit
+  fichier valide ; une image devient un PNG uni aux dimensions d'origine, pour que la mise en page ne bouge pas.
 
 `--diagnostic-rejeu` ajoute sur la sortie d'erreur les compteurs du rejeu (requêtes servies, servies par le même chemin,
 absentes…), sans adresse ni contenu : ils se partagent sans montrer la visite.
@@ -104,25 +134,32 @@ le contenu de la visite : le garder dans un endroit privé.**
 |---|---|
 | 0 | rien à signaler |
 | 1 | au moins une trouvaille de catégorie `tiers`, dans l'une des deux phases, ou un constat |
-| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`) ou mot de passe inutilisable, rapport ou HAR inutilisable, région mesurée hors du pays déclaré, clic de refus ou rechargement en échec, choix non conservé. Dans les quatre derniers cas, les trouvailles d'avant consentement restent affichées |
+| 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`) ou mot de passe inutilisable, rapport ou HAR inutilisable, page imposée d'un autre domaine, région mesurée hors du pays déclaré, page en échec après l'accueil (visite incomplète), clic de refus ou rechargement en échec, bandeau absent à la réouverture, choix non conservé. Dans les six derniers cas, les trouvailles d'avant consentement restent affichées |
 
-### scan.json (V3.1b)
+### scan.json (V3.1d)
 
 ```json
 {
   "url": "https://exemple.fr/", "pays": "FR", "date": "2026-12-22T10:00:00", "acces": "public",
   "plateforme": "shopify",
   "region_mesuree": "FRIDF",
+  "pages_visitees": [
+    {"role": "accueil", "adresse": "https://exemple.fr/", "statut": "fait"},
+    {"role": "collection", "adresse": "https://exemple.fr/collections/soins", "statut": "fait"},
+    {"role": "produit", "adresse": null, "statut": "sans_objet"},
+    {"role": "panier", "adresse": "https://exemple.fr/cart", "statut": "fait"}
+  ],
   "bandeau": {"statut": "fait", "detecte": true, "type": "onetrust", "refus_premier_niveau": true,
-              "demande_par_shopify": true},
-  "constats": [],
+              "demande_par_shopify": true, "page": "accueil"},
+  "constats": [{"code": "aucun_produit", "texte": "aucune fiche produit trouvée"}],
   "phases": {
     "avant_consentement": {
       "statut": "fait",
       "trouvailles": [
-        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.fr", "traceur": "Meta Pixel", "categorie": "tiers"},
+        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.fr", "traceur": "Meta Pixel", "categorie": "tiers",
+         "pages": ["accueil"]},
         {"type": "requete", "hote": "connect.facebook.net", "url": "https://connect.facebook.net/fr_FR/fbevents.js",
-         "traceur": "Meta Pixel", "categorie": "tiers"}
+         "traceur": "Meta Pixel", "categorie": "tiers", "pages": ["accueil", "collection"]}
       ],
       "hotes_contactes": ["cdn.shopify.com", "connect.facebook.net", "exemple.fr"],
       "cookies_shopify": [{"nom": "cart", "domaine": ".exemple.fr"}],
@@ -131,7 +168,8 @@ le contenu de la visite : le garder dans un endroit privé.**
     "apres_refus": {
       "statut": "fait",
       "trouvailles": [
-        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.fr", "traceur": "Meta Pixel", "categorie": "tiers"}
+        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.fr", "traceur": "Meta Pixel", "categorie": "tiers",
+         "pages": ["panier"]}
       ],
       "hotes_contactes": ["cdn.shopify.com", "connect.facebook.net", "exemple.fr"],
       "cookies_shopify": [], "cookies_autres": []
@@ -140,13 +178,26 @@ le contenu de la visite : le garder dans un endroit privé.**
   "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
   "resume": {
     "avant_consentement": {"traceurs_reconnus": 1, "tiers_a_identifier": 0},
-    "apres_refus": {"traceurs_reconnus": 1, "tiers_a_identifier": 0}
+    "apres_refus": {"traceurs_reconnus": 1, "tiers_a_identifier": 0},
+    "par_page": {
+      "accueil": {"avant_consentement": {"traceurs_reconnus": 1, "tiers_a_identifier": 0},
+                  "apres_refus": {"traceurs_reconnus": 0, "tiers_a_identifier": 0}},
+      "collection": {"avant_consentement": {"traceurs_reconnus": 1, "tiers_a_identifier": 0},
+                     "apres_refus": {"traceurs_reconnus": 0, "tiers_a_identifier": 0}},
+      "produit": {"avant_consentement": null, "apres_refus": null},
+      "panier": {"avant_consentement": {"traceurs_reconnus": 0, "tiers_a_identifier": 0},
+                 "apres_refus": {"traceurs_reconnus": 1, "tiers_a_identifier": 0}}
+    }
   },
   "erreurs": [],
   "code_sortie": 1
 }
 ```
 
+- `pages_visitees` : une entrée par page, dans l'ordre de la visite ; `statut` vaut `fait`, `sans_objet` ou `echec`, avec une `raison` en
+  cas d'échec. La liste est vide si l'accueil lui-même n'a pas pu être observé. `bandeau.page` dit où le bandeau a été vu.
+- `pages` d'une trouvaille, dans l'ordre de la visite : pour une requête, toutes les pages où l'hôte a été contacté ; pour un cookie, la
+  page où il est apparu (il reste ensuite présent sur les suivantes).
 - `categorie` : `tiers` (code 1), `cmp` (gestionnaire de consentement connu) ou `bibliotheque_cdn` (bibliothèque sur un
   CDN public : listée pour information). Un hôte absent du catalogue est un `tiers` nommé « tiers non identifié ».
 - Une trouvaille par hôte (`url` : la plus petite URL de cet hôte, sans chaîne de requête). Tri par (type, hôte ou nom,
@@ -156,10 +207,10 @@ le contenu de la visite : le garder dans un endroit privé.**
 - `acces` : `public`, `mot_de_passe` (voir plus haut), ou `null` si la boutique n'a pas pu être visitée.
 - `bandeau.type` : `shopify_natif`, `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
   `Shopify.customerPrivacy.shouldShowBanner()`, `null` si elle n'est pas disponible.
-- `constats` : `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
+- `constats` : `aucune_collection` et `aucun_produit` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
   demande pas de bandeau, aucun n'est affiché, et des tiers se chargent), chacun `{"code": ..., "texte": ...}`.
 - `resume` : `traceurs_reconnus` compte les traceurs distincts nommés par le catalogue (Meta Pixel vu par un cookie et une
-  requête = 1) ; `tiers_a_identifier` compte les trouvailles sans nom. Une phase
+  requête = 1) ; `tiers_a_identifier` compte les trouvailles sans nom. `par_page` donne le même compte page par page. Une phase
   non mesurée vaut `null`, jamais 0. Un cookie de choix est une trouvaille `cmp` ; le résumé texte compte des CMP distinctes.
 - `apres_refus` et `bandeau` valent `{"statut": "impossible", "raison": ...}` quand ils n'ont pas pu être mesurés (aucun bandeau, pas de
   refus visible, région, échec).
@@ -448,6 +499,11 @@ Aucun test ne touche le réseau.
   sur une vraie boutique de développement le maintien du choix après effacement et le nom du cookie d'accès
   (`_shopify_essential` ou `storefront_digest`) ; si Shopify en change, le scan s'arrête en code 2. Une page de mot de passe
   avec captcha donne aussi le code 2. Le journal de débogage de Playwright (variable `DEBUG`) peut montrer le mot de passe.
+- **Pages** : un cookie est attribué à la page où il est apparu ; s'il est reposé à l'identique sur une autre, rien ne le dit. Une page
+  qui redirige ailleurs sur la boutique (un `/cart` renvoyé vers l'accueil) compte comme `fait`. Un bandeau affiché une seule fois par
+  visiteur ne revient pas à la réouverture : code 2.
+- **Rejeu allégé** : un script qui lit le contenu d'une image, d'une police ou d'une vidéo (et pas seulement ses dimensions) voit le petit
+  fichier de remplacement. Les images de dimensions illisibles deviennent un point.
 - **Rejeu d'un HAR** : une adresse qui porte une heure ou un tirage dans son chemin (avant le « ? »), ou une valeur courte
   différente après, n'est pas retrouvée, donc abandonnée ; un cookie posé par une réponse de redirection ou « non modifié »
   (304) n'est pas reposé, ni celui d'un script dont le déclencheur dépend d'une requête abandonnée : après refus, un
@@ -465,7 +521,10 @@ Aucun test ne touche le réseau.
 - Les bibliothèques sur CDN public (`bibliotheque_cdn`) sont listées pour information : l'adresse IP du visiteur part
   quand même vers ces hôtes. Chromium tourne sans en-tête, avec son agent utilisateur d'origine : une boutique qui le
   refuse donne le code 2, sans contournement. Les WebSocket et les service workers ne sont pas observés (bloqués).
-- Une seule page est visitée : ce qui ne part qu'après un autre clic que le refus, une autre page ou plus de 30 s n'est pas vu. L'observation
+- Le diagnostic visite la page d'accueil, une collection, une fiche produit et le panier vide, sans rien ajouter au panier ni passer
+  commande. Les traceurs qui ne se déclenchent qu'au paiement, après un ajout au panier, dans le compte client ou sur d'autres
+  pages ne sont pas couverts. Ce qui ne part qu'après un autre clic que le refus, ou après plus de 30 s (15 s sur la collection et le
+  panier), n'est pas vu. Une seule collection et une seule fiche sont vues : un traceur propre à une autre n'apparaît pas. L'observation
   de 30 s vient de listes d'hôtes stables entre 30 et 60 s sur 7 boutiques mesurées les 19 et 22/12.
 - Playwright n'intercepte pas la requête qui suit un 3xx servi par une route : les boutiques factices ne simulent pas de
   redirection serveur (celle de `/password` est faite côté client) ; la détection de `/password` lit l'URL finale après
