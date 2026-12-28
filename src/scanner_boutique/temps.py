@@ -16,6 +16,7 @@ ARGUMENTS = ["--js-flags=--random-seed=1"]
 EN_ORDRE = {"document", "script", "stylesheet", "xhr", "fetch"}  # une image, une police ou une vidéo n'exécute rien
 BLOCAGE = 0.03  # au-delà, une requête XHR synchrone en file bloque peut-être la page : elle passe devant
 PATIENCE = 1.0  # secondes laissées à une réponse pour arriver avant de servir la suivante
+ARRET = 2.0  # secondes laissées à la réponse en cours pour s'arrêter, à la fermeture
 CALME = 1.5  # secondes sans demande ni réponse avant de quitter une page : la durée d'observation peut tomber entre deux
 
 # ECART : millisecondes entre l'heure réelle et celle des pages. Chromium juge l'expiration des cookies à l'heure réelle :
@@ -137,11 +138,14 @@ class VisiteRejouee:
     """Sert les réponses enregistrées une par une. Les compteurs se partagent sans montrer la visite."""
 
     def __init__(self, contexte, page, visite):
+        from playwright.sync_api import Error
+        self._Erreur = Error
         self._page, self._visite = page, visite
         self._file, self._en_vol = [], set()  # demandes à servir, réponses en cours d'arrivée
         self._laissees = []  # demandes encore en file au moment de quitter chaque page
         self._pages = []  # ComptesDePage de chaque page ouverte
-        self._sert = False
+        self._en_attente = []  # préchargements laissés sans réponse jusqu'à la fermeture
+        self._sert = self._ferme = False
         self._activite = time.monotonic()  # dernière demande ou réponse, préchargements exceptés
         self._arrivees = self._erreurs = self._impatiences = 0
         self._servies = Counter()
@@ -164,6 +168,26 @@ class VisiteRejouee:
         while self._file:
             self._file.pop(0).abort("failed")
 
+    def fermer(self):
+        """À appeler avant de fermer le contexte : plus rien n'est servi, et aucune demande ne reste suspendue. Playwright
+        écrirait sinon une trace d'erreur pour chacune."""
+        self._ferme = True
+        limite = time.monotonic() + ARRET
+        try:
+            while self._sert and time.monotonic() < limite:
+                self._page.wait_for_timeout(5)  # laisse finir la réponse en cours
+        except self._Erreur:
+            pass  # page déjà fermée : la réponse en cours s'arrête d'elle-même (voir _recevoir)
+        for route in [*self._file, *self._en_attente]:
+            self._abandonner(route)
+        self._file.clear()
+
+    def _abandonner(self, route):
+        try:
+            route.abort("failed")
+        except self._Erreur:
+            pass  # sa page n'existe plus
+
     def attendre_le_calme(self, duree):
         """Prolonge l'observation, au plus de `duree` secondes, tant que des demandes s'enchaînent."""
         fin, calme = time.monotonic() + duree, min(CALME, duree)
@@ -182,6 +206,8 @@ class VisiteRejouee:
     def _recevoir(self, route):
         """Une demande arrive ; si aucune autre n'est en train d'être servie, celle-ci vide la file."""
         self._servies[route.request.resource_type] += 1
+        if self._ferme:
+            return self._abandonner(route)
         self._file.append(route)
         self._pages[-1].demander(route.request)
         self._pages[-1].file_max = max(self._pages[-1].file_max, len(self._file))
@@ -189,14 +215,20 @@ class VisiteRejouee:
             return
         self._sert = True
         try:
-            while self._file:
+            while self._file and not self._ferme:
                 self._servir(self._file.pop(0))
+        except self._Erreur:
+            if not self._ferme and not self._page.is_closed():
+                raise
         finally:
             self._sert = False
 
     def _repondre(self, route):
         avance = _prechargement(route.request)
-        self._pages[-1].noter(route.request, self._visite.servir(route, avance))
+        sort = self._visite.servir(route, avance)
+        self._pages[-1].noter(route.request, sort)
+        if avance and sort in rejeu.SANS_REPONSE:
+            self._en_attente.append(route)
         if not avance:
             self._activite = time.monotonic()
 
@@ -208,7 +240,7 @@ class VisiteRejouee:
         self._repondre(route)
         document, depart = requete.is_navigation_request(), time.monotonic()
         # Un document n'est « fini » qu'une fois ses scripts chargés : son arrivée suffit.
-        while requete in self._en_vol and not (document and self._arrivees > arrivees):
+        while requete in self._en_vol and not self._ferme and not (document and self._arrivees > arrivees):
             attente = time.monotonic() - depart
             if attente > PATIENCE:
                 self._impatiences += 1

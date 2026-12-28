@@ -118,6 +118,8 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                     finally:
                         if diagnostic is not None and rejouer:
                             diagnostic(visite.rejeu.diagnostic())
+                        if rejouer:
+                            visite.rejeu.fermer()
                         contexte.close()  # c'est la fermeture du contexte qui écrit le HAR
                         if enregistrer:
                             rejeu.completer(brut, url, visite.rechargement, cookies_acces, visite.ouvertures, visite.choix)
