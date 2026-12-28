@@ -179,6 +179,7 @@ def _reponse(entree, corps_lus=None):
             "vers": _sans_fragment(urljoin(url, lieu)) if lieu else "", "instant": _instant(entree["startedDateTime"]),
             # Corps absent : réponse vraiment vide, ou que le navigateur n'a pas pu rendre (préchargement tiré du cache).
             "type": str(entree.get("_resourceType") or "non précisé"), "demandee": False, "corps_repris": False,
+            "mime": str(contenu.get("mimeType") or ""),
             "corps_absent": statut == 200 and not corps}
 
 
@@ -206,6 +207,28 @@ def _retrouver_les_corps(entrees, perdus):
             reponse["corps_absent"], reponse["corps_repris"] = False, True
 
 
+def _retrouver_les_entetes(entrees):
+    """Complète les en-têtes d'une réponse revalidée : le navigateur la note en 200, avec les seuls en-têtes du « 304 ».
+
+    Sans content-type, une page s'affiche comme du texte et aucun de ses scripts ne tourne. Comme dans un cache, les en-têtes
+    manquants viennent de la dernière réponse complète de la même adresse ; à défaut, le type est celui noté par le HAR.
+    """
+    completes = {}
+    for cle, reponse in entrees:
+        if any(nom == "content-type" for nom, _ in reponse["entetes"]):
+            if reponse["statut"] == 200:
+                completes[cle] = reponse["entetes"]
+            continue
+        if reponse["statut"] != 200:
+            continue
+        presents = {nom for nom, _ in reponse["entetes"]} | {"set-cookie"}
+        reponse["entetes"] += [(n, v) for n, v in completes.get(cle, ()) if n not in presents]
+        if cle not in completes and "/" in reponse["mime"]:
+            type_ = reponse["mime"].split(";")[0].strip()
+            # Le HAR garde un texte déjà décodé : il est servi en UTF-8, quel que soit le jeu de caractères d'origine.
+            reponse["entetes"].append(("content-type", f"{type_}; charset=utf-8" if type_.startswith("text/") else type_))
+
+
 def lire(chemin):
     """Lit et valide un HAR. Retourne un Rejeu, ou lève ErreurHar."""
     try:
@@ -214,6 +237,7 @@ def lire(chemin):
         entrees = [((e["request"]["method"].upper(), _sans_fragment(e["request"]["url"])), _reponse(e, corps_lus))
                    for e in log["entries"]]
         _retrouver_les_corps(entrees, {rang for rang, e in enumerate(log["entries"]) if _corps_perdu(e)})
+        _retrouver_les_entetes(entrees)
         infos = log.get(CLE) or {}
         url = infos.get("url") or (entrees[0][1]["url"] if entrees else "")
         rechargement = _instant(infos["rechargement"]) if infos.get("rechargement") else None

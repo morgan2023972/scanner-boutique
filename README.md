@@ -109,7 +109,8 @@ Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`), aux limites
 - les réponses sont servies une par une, dans l'ordre des demandes ;
 - l'heure des pages part de celle de l'enregistrement et avance à la seconde près ;
 - une réponse dont le corps n'a pas pu être enregistré (page qui se recharge seule, préchargement tiré du cache) reprend celui
-  reçu une autre fois à la même adresse ; un préchargement jamais reçu reste en attente au lieu d'échouer ;
+  reçu une autre fois à la même adresse ; une réponse revalidée (« non modifié ») reprend de même ses en-têtes manquants, dont
+  son type ; un préchargement jamais reçu reste en attente au lieu d'échouer ;
 - une page n'est quittée qu'après 1,5 s sans demande, au plus le double de sa durée d'observation ;
 - une adresse qui porte une heure ou un tirage après le « ? » reçoit la réponse enregistrée pour le même chemin.
 
