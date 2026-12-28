@@ -266,3 +266,75 @@ def test_sans_autre_reponse_le_type_vient_du_mimetype_du_har(tmp_path, mime, att
     seule["response"]["content"]["mimeType"] = mime
     servi, = entetes_servis(tmp_path, seule)
     assert servi["headers"].get("content-type") == attendu
+
+
+# ---------- panier derrière la vérification de Shopify : redirections, puis en-têtes répétés joints par un saut de ligne ----------
+
+LIENS = ("link", "<https://cdn.example/a.css>; rel=preload\n<https://cdn.example>; rel=preconnect")
+DEFI = "cart?__shopify_bv_challenge=abcdefgh1234"
+
+
+def visite_datee(tmp_path, ouvertures, *entrees):
+    contenu = har(*entrees, rechargement=None, neutres=None)
+    contenu["log"]["_scanner_boutique"].update(
+        ouvertures=[{"moment": m, "role": r, "instant": (DEBUT + timedelta(seconds=10 * i)).isoformat()}
+                    for i, (m, r) in enumerate(ouvertures)],
+        pages={r: {"adresse": URL + c, "supposee": False} for r, c in CHEMINS.items() if c})
+    return ecrire(tmp_path / "v.har", contenu)
+
+
+def panier_verifie(tmp_path, *fin, accueil="<!doctype html><title>b</title>"):
+    """Les trois premières pages, puis le panier : 302 vers la vérification, 307 vers le panier, et `fin`."""
+    trois = [entree(URL + CHEMINS[r], accueil if r == "accueil" else "<!doctype html><title>b</title>", HTML, secondes=10 * i + 1)
+             for i, r in enumerate(("accueil", "collection", "produit"))]
+    aller = entree(URL + "cart", "", ("location", "/" + DEFI), statut=302, secondes=31)
+    retour = entree(URL + DEFI, "", ("location", URL + "cart"), statut=307, secondes=32)
+    return visite_datee(tmp_path, OUVERTURES[:4], *trois, aller, retour, *fin)
+
+
+@navigateur
+def test_panier_verifie_puis_servi_se_termine(tmp_path):
+    chemin = panier_verifie(tmp_path, entree(URL + "cart", page("L('panier.example/a.js');"), HTML, LIENS, secondes=33))
+    r, data = trois_fois(chemin, "--delai", "4")
+    assert r.code == 1 and data["erreurs"] == [] and [p["statut"] for p in data["pages_visitees"]] == ["fait"] * 4
+    assert "panier.example" in contactes(data)
+
+
+@navigateur
+def test_panier_verifie_puis_refuse_dit_acces_refuse_comme_en_direct(tmp_path):
+    chemin = panier_verifie(tmp_path, entree(URL + "cart", "", ("location", "/" + DEFI), statut=302, secondes=33),
+                            entree(URL + DEFI, "<!doctype html><title>b</title>", HTML, LIENS, statut=403, secondes=34))
+    r, data = trois_fois(chemin, "--delai", "4")
+    assert r.code == 0 and data["erreurs"] == []
+    assert data["constats"] == [{"code": "page_non_visitee", "texte": "panier non visité : accès refusé par la boutique"}]
+
+
+def test_aucun_en_tete_refuse_par_le_navigateur_n_est_servi(tmp_path):
+    """Chromium refuse toute la réponse pour un seul en-tête invalide, sans que Playwright le dise."""
+    servi, = entetes_servis(tmp_path, entree("https://cdn.example/a.js", "1", JS, LIENS, ("vary", "a"), ("vary", "b\n c"),
+                                             ("x-retour", "a\r\nb"), ("x-nul", "a\0b"), ("", "x"), ("x espace", "x"),
+                                             ("set-cookie", "a=1\nb=2")))
+    assert servi["headers"] == {"content-type": "application/javascript", "link": LIENS[1].replace("\n", ", "),
+                                "vary": "a, b, c", "x-retour": "a, b", "x-nul": "ab", "set-cookie": "a=1\nb=2"}
+
+
+# ---------- page en échec : même résultat en direct et au rejeu ; visite arrêtée trop tôt ----------
+
+@navigateur
+def test_panier_refuse_trois_rejeux_identiques_au_direct(tmp_path):
+    chemin = tmp_path / "v.har"
+    direct, data = scan("panier-refuse", "--enregistrer", str(chemin))
+    assert data["phases"]["apres_refus"]["statut"] == "fait"
+    r, _ = trois_fois(chemin)
+    assert r.out == direct.out and r.code == direct.code
+
+
+@navigateur
+def test_visite_arretee_avant_le_refus_code_2_sans_phase_inventee(tmp_path):
+    """Avant ce changement, un panier refusé arrêtait la visite : le HAR n'a rien d'après, il faut le réenregistrer."""
+    chemin = panier_verifie(tmp_path, entree(URL + "cart", "<!doctype html><title>b</title>", HTML, statut=403, secondes=33),
+                            accueil="<!doctype html><title>b</title>" + BANDEAU)
+    r, data = scan("rejeu-garde", "--rejouer", str(chemin), "--delai", "4")
+    raison = "échec de la réouverture de la page du bandeau : page absente de l'enregistrement"
+    assert r.code == 2 and data["erreurs"] == [raison]
+    assert data["phases"]["apres_refus"] == {"statut": "impossible", "raison": raison, "trouvailles": [], "hotes_contactes": []}

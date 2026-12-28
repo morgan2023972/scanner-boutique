@@ -89,42 +89,69 @@ def test_PA3_ces_constats_ne_cachent_pas_les_autres():
     assert code_sortie([{"categorie": "tiers"}], [], [vide]) == 1
 
 
-# ---------- PA4 : une page ne se charge pas ----------
+# ---------- PA4 (modifié le 28/12, choix de Yann) : une page autre que l'accueil ne se charge pas, la visite continue ----------
+
+def non_visitee(texte):
+    return {"code": "page_non_visitee", "texte": texte}
+
 
 @navigateur
-@pytest.mark.parametrize("boutique,options,en_echec,raison", [
-    ("fiche-bloquee", ["--delai", "2"], "produit", "délai dépassé"),
-    ("fiche-404", [], "produit", "page introuvable ou en erreur (HTTP 404)"),
-    ("collection-defi", [], "collection", "accès refusé par la boutique")])
-def test_PA4_page_en_echec_code_2_sans_nouvelle_tentative_trouvailles_gardees(tmp_path, boutique, options, en_echec, raison):
+@pytest.mark.parametrize("boutique,options,en_echec,constat,raison", [
+    ("fiche-bloquee", ["--delai", "2"], "produit", "fiche produit non visitée", "délai dépassé"),
+    ("fiche-404", [], "produit", "fiche produit non visitée", "page introuvable ou en erreur (HTTP 404)"),
+    ("collection-defi", [], "collection", "collection non visitée", "accès refusé par la boutique")])
+def test_PA4_page_en_echec_les_autres_sont_vues_sans_nouvelle_tentative(tmp_path, boutique, options, en_echec, constat, raison):
     cible = tmp_path / "rapport"
     r, data = scan(boutique, *options, "--rapport", str(cible), "--client", "C", "--boutique", "B")
-    libelle = {"produit": "fiche produit"}.get(en_echec, en_echec)
-    message = f"visite incomplète : {libelle} : {raison}"
-    assert r.code == 2 and data["erreurs"] == [message]
-    assert r.err.endswith(f"erreur : {message}\n")  # Playwright peut signaler avant la demande restée sans réponse
-    rang = ROLES.index(en_echec)
+    assert r.code == 1 and data["erreurs"] == []  # le code suit la trouvaille de l'accueil
+    assert data["constats"] == [non_visitee(f"{constat} : {raison}")]
     statuts = [(p["role"], p["statut"], p.get("raison")) for p in data["pages_visitees"]]
-    assert statuts == [(role, "fait", None) for role in ROLES[:rang]] + [(en_echec, "echec", raison)] + [
-        (role, "echec", "non visitée") for role in ROLES[rang + 1:]]
+    assert statuts == [(role, "echec", raison) if role == en_echec else (role, "fait", None) for role in ROLES]
     assert trouvailles(data) == {"connect.facebook.net": ["accueil"]}
-    assert data["phases"]["apres_refus"]["statut"] == "impossible"
     assert data["resume"]["par_page"][en_echec] == {"avant_consentement": None, "apres_refus": None}
     assert all(nb_demandes(r, u) <= 1 for u in r.journal["demandes"])
-    assert not cible.exists()  # code 2 : rien n'est écrit dans le rapport
+    assert cible.exists()
 
 
 @navigateur
-def test_PA4_echec_apres_le_refus_les_cookies_deja_reposes_sont_gardes():
+def test_PA4_panier_refuse_le_refus_et_la_suite_se_font_sans_lui():
+    r, data = scan("panier-refuse")
+    raison = "accès refusé par la boutique"
+    assert r.code == 1 and data["erreurs"] == [] and data["constats"] == [non_visitee(f"panier non visité : {raison}")]
+    assert [(p["statut"], p.get("raison")) for p in data["pages_visitees"]] == [("fait", None)] * 3 + [("echec", raison)]
+    assert data["phases"]["apres_refus"]["statut"] == "fait"
+    assert trouvailles(data) == {"connect.facebook.net": ["accueil"]} and trouvailles(data, "apres_refus") == {"_ttp": ["produit"]}
+    # Accueil : avant, réouverture pour refuser, après. Le panier refusé n'est jamais redemandé.
+    assert nb_demandes(r, URL) == 3 and nb_demandes(r, URL + "products/creme") == 2 and nb_demandes(r, PANIER) == 1
+    assert data["resume"]["par_page"]["panier"] == {"avant_consentement": None, "apres_refus": None}
+    assert f"[constat] panier non visité : {raison}\n" in lancer("panier-refuse", *RAPIDE).out
+
+
+@navigateur
+def test_PA4_echec_apres_le_refus_les_pages_suivantes_sont_revues():
     r, data = scan("fiche-bloquee-apres-refus", "--delai", "2")
     raison = "après le refus : délai dépassé"
-    assert r.code == 2 and data["erreurs"] == [f"visite incomplète : fiche produit : {raison}"]
+    assert r.code == 1 and data["erreurs"] == []
+    assert data["constats"] == [non_visitee(f"fiche produit non visitée : {raison}")]
     assert [(p["role"], p["statut"], p.get("raison")) for p in data["pages_visitees"]] == [
-        ("accueil", "fait", None), ("collection", "fait", None), ("produit", "echec", raison),
-        ("panier", "echec", "après le refus : non visitée")]
+        ("accueil", "fait", None), ("collection", "fait", None), ("produit", "echec", raison), ("panier", "fait", None)]
     assert trouvailles(data) == trouvailles(data, "apres_refus") == {"_fbp": ["accueil"]}
     par_page = data["resume"]["par_page"]
     assert par_page["produit"] == {"avant_consentement": compte(0), "apres_refus": None}
+    assert par_page["panier"] == {"avant_consentement": compte(0), "apres_refus": compte(0)}
+
+
+def test_PA4_une_page_non_visitee_ne_donne_pas_le_code_1_et_empeche_de_conclure_a_l_absence_de_bandeau():
+    from scanner_boutique.classement import ECHEC, Observation, Page, construire_scan
+    def scan_(statut, requetes):
+        fiche = Page("produit", URL + "products/a", statut, "délai dépassé" if statut == ECHEC else "")
+        return construire_scan(URL, "FR", DATE, Observation(url_finale=URL, requetes=requetes, demande_par_shopify=False,
+                                                            pages=[Page("accueil", URL), fiche]))
+    seul = scan_(ECHEC, [])
+    assert seul["code_sortie"] == 0 and [c["code"] for c in seul["constats"]] == ["page_non_visitee"]
+    tiers = ["https://inconnu.example/a.js"]
+    assert [c["code"] for c in scan_(ECHEC, tiers)["constats"]] == ["page_non_visitee"]
+    assert [c["code"] for c in scan_("fait", tiers)["constats"]] == ["aucun_bandeau_pays"]
 
 
 @navigateur
