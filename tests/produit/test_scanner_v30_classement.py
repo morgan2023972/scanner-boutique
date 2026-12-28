@@ -35,13 +35,14 @@ def tiers(scan):
 
 def test_forme_du_scan_v30():
     scan = construire(shopify=True, region="FRIDF")
-    assert list(scan) == ["url", "pays", "date", "acces", "plateforme", "region_mesuree", "bandeau", "constats", "phases",
-                          "pixels", "resume", "erreurs", "code_sortie"]
+    assert list(scan) == ["url", "pays", "date", "acces", "plateforme", "region_mesuree",
+                          "pages_visitees", "bandeau", "constats", "phases", "pixels", "resume", "erreurs", "code_sortie"]
     assert scan["url"] == URL and scan["date"] == DATE and scan["pays"] == ""
     assert scan["acces"] == "public"
     assert scan["plateforme"] == "shopify" and scan["region_mesuree"] == "FRIDF"
     assert scan["bandeau"] == {"statut": "fait", "detecte": False, "type": None, "refus_premier_niveau": None,
-                               "demande_par_shopify": None}
+                               "demande_par_shopify": None, "page": None}
+    assert scan["pages_visitees"] == [{"role": "accueil", "adresse": URL, "statut": "fait"}]
     assert scan["constats"] == [] and scan["erreurs"] == [] and scan["code_sortie"] == 0
     assert scan["pixels"] == {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []}
     assert list(scan["phases"]) == ["avant_consentement", "apres_refus"]
@@ -49,7 +50,9 @@ def test_forme_du_scan_v30():
         "statut": "impossible", "raison": "aucun bandeau détecté depuis la localisation déclarée", "trouvailles": [],
         "hotes_contactes": []}
     assert scan["resume"] == {"avant_consentement": {"traceurs_reconnus": 0, "tiers_a_identifier": 0},
-                              "apres_refus": None}
+                              "apres_refus": None,
+                              "par_page": {"accueil": {"avant_consentement": {"traceurs_reconnus": 0, "tiers_a_identifier": 0},
+                                                       "apres_refus": None}}}
     assert list(avant(scan)) == ["statut", "trouvailles", "hotes_contactes", "cookies_shopify", "cookies_autres"]
     assert avant(scan)["statut"] == "fait"
 
@@ -98,8 +101,9 @@ def test_echec_scan():
     assert scan["phases"]["apres_refus"] == {"statut": "impossible", "raison": "délai dépassé", "trouvailles": [],
                                              "hotes_contactes": []}
     assert scan["bandeau"] == {"statut": "impossible", "raison": "délai dépassé", "detecte": None, "type": None,
-                               "refus_premier_niveau": None, "demande_par_shopify": None}
-    assert scan["resume"] == {"avant_consentement": None, "apres_refus": None} and scan["constats"] == []
+                               "refus_premier_niveau": None, "demande_par_shopify": None, "page": None}
+    assert scan["pages_visitees"] == []  # aucune page n'a pu être observée
+    assert scan["resume"] == {"avant_consentement": None, "apres_refus": None, "par_page": {}} and scan["constats"] == []
     assert list(scan) == list(construire())
 
 
@@ -162,7 +166,7 @@ def test_une_trouvaille_par_hote_avec_la_plus_petite_url_sans_requete():
                                 "https://connect.facebook.net/en_US/fbevents.js?v=1"])
     assert avant(scan)["trouvailles"] == [{"type": "requete", "hote": "connect.facebook.net",
                                           "url": "https://connect.facebook.net/en_US/fbevents.js",
-                                          "traceur": "Meta Pixel", "categorie": "tiers"}]
+                                          "traceur": "Meta Pixel", "categorie": "tiers", "pages": ["accueil"]}]
 
 
 def test_sans_trouvaille_cmp_ou_cdn_le_code_reste_0():
@@ -182,17 +186,18 @@ def test_cookie_de_catalogue_nomme_son_traceur_meme_sur_un_domaine_tiers():
                                       ("__kla_id", ".tracker.inconnu.example")))
     assert avant(scan)["trouvailles"] == [
         {"type": "cookie", "nom": "__kla_id", "domaine": ".tracker.inconnu.example", "traceur": "Klaviyo",
-         "categorie": "tiers"},
-        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.test", "traceur": "Meta Pixel", "categorie": "tiers"},
+         "categorie": "tiers", "pages": ["accueil"]},
+        {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.test", "traceur": "Meta Pixel", "categorie": "tiers",
+         "pages": ["accueil"]},
         {"type": "cookie", "nom": "_ga_ABC123XYZ", "domaine": ".exemple.test", "traceur": "Google Analytics",
-         "categorie": "tiers"}]
+         "categorie": "tiers", "pages": ["accueil"]}]
     assert scan["code_sortie"] == 1
 
 
 def test_cookie_inconnu_sur_domaine_tiers_est_un_tiers_non_identifie():
     scan = construire(cookies=cookies(("uid", ".tracker.inconnu.example")))
     assert avant(scan)["trouvailles"] == [{"type": "cookie", "nom": "uid", "domaine": ".tracker.inconnu.example",
-                                          "traceur": "tiers non identifié", "categorie": "tiers"}]
+                                          "traceur": "tiers non identifié", "categorie": "tiers", "pages": ["accueil"]}]
     assert scan["code_sortie"] == 1
 
 

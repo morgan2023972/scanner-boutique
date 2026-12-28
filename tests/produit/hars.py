@@ -7,6 +7,8 @@ import base64
 import json
 from datetime import datetime, timedelta, timezone
 
+from boutiques import PAGES_NEUTRES
+
 DEBUT = datetime(2026, 12, 22, 10, 0, 0, tzinfo=timezone.utc)
 RECHARGEMENT = DEBUT + timedelta(seconds=60)
 HTML = ("content-type", "text/html; charset=utf-8")
@@ -30,7 +32,16 @@ def entree(url, corps="", *entetes, statut=200, methode="GET", secondes=0, binai
             "cache": {}, "timings": {"send": 0, "wait": 0, "receive": 0}}
 
 
-def har(*entrees, url="https://exemple.test/", rechargement=RECHARGEMENT):
+def pages_neutres(origine="https://exemple.test/", rechargement=RECHARGEMENT):
+    """Collection, fiche et panier neutres, avant puis après le rechargement."""
+    return [entree(origine + chemin, corps, HTML, secondes=secondes) for secondes in ((30, 90) if rechargement else (30,))
+            for chemin, corps in PAGES_NEUTRES.items()]
+
+
+def har(*entrees, url="https://exemple.test/", rechargement=RECHARGEMENT, neutres="https://exemple.test/"):
+    """`neutres` : adresse de la boutique qui reçoit trois pages neutres, ou None pour un HAR de l'accueil seul (V3.1)."""
+    if entrees and neutres:
+        entrees = [*entrees, *pages_neutres(neutres, rechargement)]
     log = {"version": "1.2", "creator": {"name": "test", "version": "0"}, "entries": list(entrees)}
     if url is not None:
         log["_scanner_boutique"] = {"url": url, "rechargement": rechargement.isoformat() if rechargement else None}

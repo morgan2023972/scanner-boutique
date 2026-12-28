@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Boutique complète : un traceur par page, bandeau OneTrust sur toutes les pages</title>
+<script src="/commun.js"></script>
+<script>
+// Ouvertures de l'accueil dans cet onglet : la deuxième est la réouverture pour refuser. Ce qui s'y passe ne compte pas.
+var ouverture = Number(sessionStorage.getItem("accueil") || 0) + 1;
+sessionStorage.setItem("accueil", ouverture);
+if (ouverture === 2) { poser("_clck=reouverture"); charger("https://reouverture.example/a.js"); }
+if (!choix) { poser("_fbp=fb.1.1"); charger("https://connect.facebook.net/fr_FR/fbevents.js"); }
+</script>
+</head>
+<body>
+<h1>Accueil</h1>
+<a href="https://autre.example/collections/ailleurs">Autre site</a>
+<a href="https://autre.example/products/ailleurs">Autre site</a>
+<a href="/products/creme.json">Données</a>
+<a href="/collections/soins/creme/divers">Ni collection ni fiche</a>
+<a href="/fr/collections/soins?sort_by=price#haut">Soins</a>
+<a href="/collections/autres">Autres</a>
+<a href="/fr/collections/soins/products/creme?variant=3&pr_seq=uniform">Crème</a>
+<a href="/products/savon">Savon</a>
+</body>
+</html>

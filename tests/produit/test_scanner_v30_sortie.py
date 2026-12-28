@@ -13,10 +13,21 @@ sys.path.insert(0, str(ROOT / "src"))
 
 navigateur = pytest.mark.navigateur
 
+AVANT = "fait, avant consentement : %d traceur(s) et 0 tiers à identifier"
+
+
+def lignes_page(traceurs_accueil):
+    """Les quatre pages d'une boutique factice à une page, sans phase après refus."""
+    adresses = [("accueil", ""), ("collection", "collections/all"), ("fiche produit", "products/neutre"), ("panier", "cart")]
+    return "".join(f"[page] {page} https://exemple.test/{chemin} : {AVANT % (traceurs_accueil if chemin == '' else 0)}\n"
+                   for page, chemin in adresses)
+
+
 TEXTE_META = (
-    "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers)\n"
+    "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers) [accueil]\n"
     "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
     "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+    + lignes_page(1) +
     "résumé : 1 traceur(s) reconnu(s), 0 tiers à identifier, 0 cmp, 0 bibliotheque_cdn, "
     "0 cookie(s) Shopify, 0 cookie(s) autre(s), "
     "région mesurée aucune, code 1\n")
@@ -24,6 +35,7 @@ TEXTE_COOKIES_SHOPIFY = (
     "[avant_consentement] cookie theme_pref (.exemple.test) : autre cookie de la boutique (non classé)\n"
     "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
     "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+    + lignes_page(0) +
     "résumé : 0 traceur(s) reconnu(s), 0 tiers à identifier, 0 cmp, 0 bibliotheque_cdn, "
     "7 cookie(s) Shopify, 1 cookie(s) autre(s), "
     "région mesurée aucune, code 0\n")
@@ -97,13 +109,14 @@ def scan_exemple(**changes):
 def test_rendu_texte_trouvailles_cookies_autres_et_resume():
     from scanner_boutique.cli import rendre_texte
     assert rendre_texte(scan_exemple()) == (
-        "[avant_consentement] cookie _fbp (.exemple.test) : Meta Pixel (tiers)\n"
-        "[avant_consentement] requete cdn.cookielaw.org : OneTrust (cmp)\n"
-        "[avant_consentement] requete code.jquery.com : jQuery (bibliotheque_cdn)\n"
-        "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers)\n"
+        "[avant_consentement] cookie _fbp (.exemple.test) : Meta Pixel (tiers) [accueil]\n"
+        "[avant_consentement] requete cdn.cookielaw.org : OneTrust (cmp) [accueil]\n"
+        "[avant_consentement] requete code.jquery.com : jQuery (bibliotheque_cdn) [accueil]\n"
+        "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers) [accueil]\n"
         "[avant_consentement] cookie theme_pref (.exemple.test) : autre cookie de la boutique (non classé)\n"
         "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
         "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+        f"[page] accueil https://exemple.test/ : {AVANT % 1}\n"
         "résumé : 1 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 1 bibliotheque_cdn, "
         "1 cookie(s) Shopify, 1 cookie(s) autre(s), "
         "région mesurée FRIDF, code 1\n")
@@ -114,6 +127,7 @@ def test_rendu_texte_sans_rien_a_signaler():
     assert rendre_texte(scan_exemple(requetes=[], cookies=[], region="")) == (
         "[bandeau] aucun bandeau détecté (demandé par Shopify : inconnu)\n"
         "[apres_refus] impossible : aucun bandeau détecté depuis la localisation déclarée\n"
+        f"[page] accueil https://exemple.test/ : {AVANT % 0}\n"
         "résumé : 0 traceur(s) reconnu(s), 0 tiers à identifier, 0 cmp, 0 bibliotheque_cdn, "
         "0 cookie(s) Shopify, 0 cookie(s) autre(s), "
         "région mesurée aucune, code 0\n")

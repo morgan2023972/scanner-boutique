@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Collection</title><script src="/commun.js"></script></head>
+<body>
+<h1>Collection</h1>
+<script>charger("https://connect.facebook.net/fr_FR/fbevents.js");</script>
+<img id="grande" src="/grande.gif" alt="">
+<p id="loin">Bas de page</p>
+<script>
+// Chargé seulement si le bas de page est à l'écran une fois l'image arrivée : ses 3000 pixels l'en empêchent.
+function regarder() {
+  new IntersectionObserver(function (e) {
+    if (e.some(function (x) { return x.isIntersecting; })) charger("https://bas-de-page.example/a.js");
+  }).observe(document.getElementById("loin"));
+}
+var grande = document.getElementById("grande");
+if (grande.complete) regarder(); else grande.onload = grande.onerror = regarder;
+</script>
+</body>
+</html>

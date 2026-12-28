@@ -22,12 +22,12 @@ def cookies(data, phase):
 def test_SC1_bandeau_natif_reconnu_puis_refus_dans_toutes_les_langues(boutique):
     r, data = scan(boutique, "--pays", "FR")
     assert data["bandeau"] == {"statut": "fait", "detecte": True, "type": "shopify_natif", "refus_premier_niveau": True,
-                               "demande_par_shopify": True}
+                               "demande_par_shopify": True, "page": "accueil"}
     assert cookies(data, "avant_consentement") == [("_fbp", "tiers")]
     apres = data["phases"]["apres_refus"]
     assert apres["statut"] == "fait" and apres["trouvailles"] == [] and data["constats"] == data["erreurs"] == []
     assert apres["cookies_shopify"] == []  # _shopify_cmp est le choix gardé, pas un cookie reposé
-    assert r.code == 1 and nb_demandes(r, URL) == 2
+    assert r.code == 1 and nb_demandes(r, URL) == 3
 
 
 @navigateur
@@ -41,7 +41,7 @@ def test_SC1_bandeau_natif_sans_refus_constat():
 @navigateur
 def test_SC1_sortie_texte():
     r = lancer("natif-en", *RAPIDE)
-    assert "[bandeau] shopify_natif, refus au premier niveau : oui (demandé par Shopify : oui)\n" in r.out
+    assert "[bandeau] shopify_natif, refus au premier niveau : oui, page : accueil (demandé par Shopify : oui)\n" in r.out
 
 
 def bouton(id_, texte, visible=True, conteneur="shopify-pc__banner"):

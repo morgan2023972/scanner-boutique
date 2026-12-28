@@ -29,7 +29,7 @@ def test_SD1_refus_respecte_aucune_trouvaille_et_cookies_shopify_a_part():
     assert data["resume"]["apres_refus"] == {"traceurs_reconnus": 0, "tiers_a_identifier": 0}
     assert data["erreurs"] == [] and data["constats"] == []
     assert r.code == 1  # à cause des traceurs d'avant consentement, pas du refus
-    assert nb_demandes(r, URL) == 2  # une visite, un rechargement
+    assert nb_demandes(r, URL) == 3  # une visite, une réouverture pour refuser, un rechargement
 
 
 def test_SD4_un_cookie_efface_et_non_repose_ne_compte_pas():
@@ -46,7 +46,7 @@ def test_SD2_et_SD3_traceurs_reposes_presents_dans_les_deux_phases():
     reposes = [("_fbp", "Meta Pixel", "tiers"), ("_ga", "Google Analytics", "tiers")]
     assert r.code == 1 and cookies(data, "apres_refus") == reposes
     assert phase(data)["trouvailles"][0] == {"type": "cookie", "nom": "_fbp", "domaine": ".exemple.test",
-                                             "traceur": "Meta Pixel", "categorie": "tiers"}
+                                             "traceur": "Meta Pixel", "categorie": "tiers", "pages": ["accueil"]}
     assert set(reposes) <= set(cookies(data, "avant_consentement"))
     assert phase(data)["cookies_autres"] == [{"nom": "FPID", "domaine": ".exemple.test"}]
     assert data["resume"]["apres_refus"] == {"traceurs_reconnus": 2, "tiers_a_identifier": 0}
@@ -105,17 +105,23 @@ def test_SD_rechargement_en_echec_code_2_trouvailles_gardees():
 def test_SD_sortie_texte_des_deux_phases():
     r = lancer("refus-ignore", *RAPIDE)
     assert r.code == 1 and r.err == "" and r.out == (
-        "[avant_consentement] cookie OptanonConsent (.exemple.test) : OneTrust (cmp)\n"
-        "[avant_consentement] cookie _fbp (.exemple.test) : Meta Pixel (tiers)\n"
-        "[avant_consentement] cookie _ga (.exemple.test) : Google Analytics (tiers)\n"
-        "[avant_consentement] cookie _gcl_au (.exemple.test) : Google Ads (tiers)\n"
-        "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers)\n"
+        "[avant_consentement] cookie OptanonConsent (.exemple.test) : OneTrust (cmp) [accueil]\n"
+        "[avant_consentement] cookie _fbp (.exemple.test) : Meta Pixel (tiers) [accueil]\n"
+        "[avant_consentement] cookie _ga (.exemple.test) : Google Analytics (tiers) [accueil]\n"
+        "[avant_consentement] cookie _gcl_au (.exemple.test) : Google Ads (tiers) [accueil]\n"
+        "[avant_consentement] requete connect.facebook.net : Meta Pixel (tiers) [accueil]\n"
         "[avant_consentement] cookie FPID (.exemple.test) : autre cookie de la boutique (non classé)\n"
-        "[bandeau] onetrust, refus au premier niveau : oui (demandé par Shopify : oui)\n"
-        "[apres_refus] cookie _fbp (.exemple.test) : Meta Pixel (tiers)\n"
-        "[apres_refus] cookie _ga (.exemple.test) : Google Analytics (tiers)\n"
+        "[bandeau] onetrust, refus au premier niveau : oui, page : accueil (demandé par Shopify : oui)\n"
+        "[apres_refus] cookie _fbp (.exemple.test) : Meta Pixel (tiers) [accueil]\n"
+        "[apres_refus] cookie _ga (.exemple.test) : Google Analytics (tiers) [accueil]\n"
         "[apres_refus] cookie FPID (.exemple.test) : autre cookie de la boutique (non classé)\n"
         "[apres_refus] fait : 2 cookie(s) tiers reposé(s), 2 hôte(s) contacté(s) pour information\n"
+        "[page] accueil https://exemple.test/ : fait, avant consentement : 3 traceur(s) et 0 tiers à identifier, "
+        "après refus : 2 traceur(s) et 0 tiers à identifier\n"
+        + "".join(f"[page] {page} https://exemple.test/{chemin} : fait, avant consentement : 0 traceur(s) et 0 tiers à "
+                  "identifier, après refus : 0 traceur(s) et 0 tiers à identifier\n"
+                  for page, chemin in [("collection", "collections/all"), ("fiche produit", "products/neutre"),
+                                       ("panier", "cart")]) +
         "résumé : 3 traceur(s) reconnu(s), 0 tiers à identifier, 1 cmp, 0 bibliotheque_cdn, 1 cookie(s) Shopify, "
         "1 cookie(s) autre(s), région mesurée FRIDF, code 1\n")
 
