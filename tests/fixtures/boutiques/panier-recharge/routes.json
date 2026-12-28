@@ -1,0 +1,14 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"corps": "<!doctype html><title>Accueil</title><a href=\"/collections/a\">a</a>", "type": "text/html"},
+    "https://exemple.test/collections/a": {"corps": "<!doctype html><title>Collection</title><a href=\"/products/b\">b</a>", "type": "text/html"},
+    "https://exemple.test/products/b": {"corps": "<!doctype html><title>Fiche</title>", "type": "text/html"},
+    "https://exemple.test/cart": {"fichier": "panier.html"},
+    "https://exemple.test/commun.js": {"fichier": "commun.js", "type": "application/javascript"}
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js",
+    "https://inconnu.example/panier.js"
+  ]
+}

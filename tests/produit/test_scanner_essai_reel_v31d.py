@@ -1,0 +1,129 @@
+"""V3.1d PB1 : causes d'écart entre rejeux trouvées sur la première vraie visite de quatre pages (28/12/2026)."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from boutiques import scan
+from hars import HTML, JS, ecrire, entree, har
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+
+navigateur = pytest.mark.navigateur
+URL = "https://exemple.test/"
+CHARGER = ("function L(u, f) { const s = document.createElement('script'); s.src = 'https://' + u; s.async = true;"
+           " if (f) s.onload = s.onerror = f; document.head.appendChild(s); }\n")
+
+
+def page(script):
+    return f"<!doctype html><title>b</title><body><script>{CHARGER}{script}</script>"
+
+
+def corps_perdu(entree_, taille=-1, transfert=None):
+    """Réponse reçue dont le navigateur n'a pas pu rendre le corps, telle que Playwright l'écrit."""
+    entree_["response"]["content"] = {"size": taille, "mimeType": "x"}
+    if transfert is not None:
+        entree_["response"]["_transferSize"] = transfert
+    return entree_
+
+
+def trois_fois(chemin, *args):
+    sorties = [scan("rejeu-garde", "--rejouer", str(chemin), *args) for _ in range(3)]
+    assert all(r.journal["demandes"] == [] for r, _ in sorties)
+    assert len({(r.code, r.out.encode("utf-8")) for r, _ in sorties}) == 1
+    return sorties[0]
+
+
+def contactes(data):
+    return data["phases"]["avant_consentement"]["hotes_contactes"]
+
+
+def visite(tmp_path, *entrees):
+    return ecrire(tmp_path / "v.har", har(*entrees, rechargement=None))
+
+
+# ---------- une page qui se recharge seule ----------
+
+@navigateur
+def test_panier_qui_se_recharge_trois_rejeux_identiques_et_fideles_au_direct(tmp_path):
+    chemin = tmp_path / "v.har"
+    direct, data = scan("panier-recharge", "--enregistrer", str(chemin))
+    assert {"connect.facebook.net", "inconnu.example"} <= set(contactes(data))
+    r, _ = trois_fois(chemin)
+    assert r.out == direct.out and r.code == direct.code
+
+
+@navigateur
+@pytest.mark.parametrize("taille, transfert", [(-1, None), (0, 0)], ids=["page-rechargee", "prechargement-du-cache"])
+def test_un_corps_perdu_est_repris_d_une_autre_reponse_de_la_meme_adresse(tmp_path, taille, transfert):
+    script = "https://servi.example/a.js"
+    chemin = visite(tmp_path, entree(URL, page("L('servi.example/a.js');"), HTML),
+                    corps_perdu(entree(script, "", JS), taille, transfert),
+                    entree(script, "L('vu.example/a.js');", JS, secondes=1))
+    assert "vu.example" in contactes(trois_fois(chemin)[1])
+
+
+@navigateur
+def test_un_corps_vraiment_vide_reste_vide(tmp_path):
+    script = "https://servi.example/a.js"
+    chemin = visite(tmp_path, entree(URL, page("L('servi.example/a.js');"), HTML), entree(script, "", JS),
+                    entree(script, "L('jamais.example/a.js');", JS, secondes=1))
+    assert "jamais.example" not in contactes(trois_fois(chemin)[1])
+
+
+@navigateur
+def test_une_demande_interrompue_par_le_rechargement_recoit_la_reponse_suivante_de_la_page(tmp_path):
+    script = "https://servi.example/a.js"
+    chemin = visite(tmp_path, entree(URL, page("L('servi.example/a.js');"), HTML), entree(script, statut=-1),
+                    entree(script, "L('vu.example/a.js');", JS, secondes=1))
+    assert "vu.example" in contactes(trois_fois(chemin)[1])
+
+
+# ---------- préchargements ----------
+
+@navigateur
+def test_un_prechargement_absent_de_l_enregistrement_ne_fait_pas_avancer_la_page(tmp_path):
+    """À l'enregistrement, la page a été quittée avant : la suite de la chaîne n'a jamais été demandée."""
+    chaine = """function P(i) { const l = document.createElement('link'); l.rel = 'prefetch';
+      l.href = 'https://avance.example/' + i + '.js'; l.onload = l.onerror = () => { L('apres' + i + '.example/a.js'); P(i + 1); };
+      document.head.appendChild(l); } P(0);"""
+    chemin = visite(tmp_path, entree(URL, page(chaine), HTML), entree("https://avance.example/0.js", "0", JS))
+    hotes = contactes(trois_fois(chemin)[1])
+    assert "apres0.example" in hotes and "apres1.example" not in hotes
+
+
+# ---------- fin de l'observation ----------
+
+@navigateur
+def test_la_page_n_est_pas_quittee_au_milieu_d_un_enchainement(tmp_path):
+    """Chaque script demande le suivant après 0,15 s : la durée (0,5 s) tombe entre deux demandes."""
+    maillons = [entree(f"https://maillon{i}.example/a.js",
+                       f"setTimeout(() => L('maillon{i + 1}.example/a.js'), 150);",
+                       JS) for i in range(5)]
+    chemin = visite(tmp_path, entree(URL, page("L('maillon0.example/a.js');"), HTML), *maillons)
+    assert "maillon5.example" in contactes(trois_fois(chemin)[1])
+
+
+@navigateur
+def test_une_page_qui_n_arrete_jamais_de_demander_est_quittee(tmp_path):
+    sans_fin = "let i = 0; setInterval(() => L('servi.example/a.js?i=' + i++), 100);"
+    chemin = visite(tmp_path, entree(URL, page(sans_fin), HTML), entree("https://servi.example/a.js", "", JS))
+    r, data = scan("rejeu-garde", "--rejouer", str(chemin))
+    assert [p["statut"] for p in data["pages_visitees"]] == ["fait"] * 4 and "servi.example" in contactes(data)
+
+
+# ---------- diagnostic ----------
+
+@navigateur
+def test_diagnostic_page_par_page_sans_adresse(tmp_path):
+    script = "https://servi.example/a.js"
+    chemin = visite(tmp_path, entree(URL, page("L('servi.example/a.js'); L('absent.example/a.js');"), HTML),
+                    entree(script, "", JS), entree(script, "", JS, secondes=1))
+    r, _ = scan("rejeu-garde", "--rejouer", str(chemin), "--diagnostic-rejeu")
+    accueil, *suite = json.loads(r.err.removeprefix("diagnostic du rejeu : "))["par_page"]
+    assert [p["page"] for p in suite] == ["collection", "produit", "panier"]
+    assert accueil["page"] == "accueil" and accueil["demandees"] == {"document": 1, "script": 2}
+    assert accueil["reponses"]["absente"] == {"script": 1} and accueil["adresses_absentes"] == 1
+    assert not any(mot in r.err for mot in ("example", "exemple", "http"))
