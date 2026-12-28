@@ -127,3 +127,26 @@ def test_diagnostic_page_par_page_sans_adresse(tmp_path):
     assert accueil["page"] == "accueil" and accueil["demandees"] == {"document": 1, "script": 2}
     assert accueil["reponses"]["absente"] == {"script": 1} and accueil["adresses_absentes"] == 1
     assert not any(mot in r.err for mot in ("example", "exemple", "http"))
+
+
+# ---------- fermeture : aucune trace Python sur la sortie d'erreur ----------
+
+@navigateur
+def test_delai_depasse_pendant_que_des_reponses_arrivent_code_2_sans_trace_python(tmp_path):
+    """Neuf scripts bloquants de 0,45 s dépassent le délai d'une seconde : des demandes sont en file à la fermeture."""
+    script = ("document.write('<script src=https://lent.example/a.js><\\/script>'.repeat(9));"
+              "for (let i = 0; i < 6; i++) L('servi' + i + '.example/a.js');")
+    lent = "{ const debut = performance.now(); while (performance.now() - debut < 450); }"
+    chemin = visite(tmp_path, entree(URL, page(script), HTML), entree("https://lent.example/a.js", lent, JS),
+                    *[entree(f"https://servi{i}.example/a.js", lent, JS) for i in range(6)])
+    r, data = scan("rejeu-garde", "--rejouer", str(chemin), "--delai", "1")
+    assert r.code == 2 and data["erreurs"] == ["délai dépassé"]
+    assert r.err == "erreur : délai dépassé\n"
+
+
+@navigateur
+def test_un_prechargement_en_attente_ne_laisse_aucune_trace_python(tmp_path):
+    chaine = ("const l = document.createElement('link'); l.rel = 'prefetch'; l.href = 'https://avance.example/a.js';"
+              " document.head.appendChild(l);")
+    r, _ = scan("rejeu-garde", "--rejouer", str(visite(tmp_path, entree(URL, page(chaine), HTML))))
+    assert r.code == 1 and r.err == ""
