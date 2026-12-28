@@ -1,0 +1,19 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Boutique</title><body>Rien à vendre",
+      "type": "text/html; charset=utf-8"
+    },
+    "https://exemple.test/collections/all": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Introuvable</title><body>",
+      "type": "text/html; charset=utf-8",
+      "statut": 404
+    },
+    "https://exemple.test/cart": {
+      "corps": "<!doctype html><meta charset=utf-8><title>Boutique</title><body>",
+      "type": "text/html; charset=utf-8"
+    }
+  },
+  "vides": []
+}

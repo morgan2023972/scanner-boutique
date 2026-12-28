@@ -26,7 +26,7 @@ def test_SB6_traceurs_reconnus_et_tiers_a_identifier_separes():
     assert resume(scan).startswith("résumé : 1 traceur(s) reconnu(s), 3 tiers à identifier, 0 cmp, 1 bibliotheque_cdn, ")
     assert scan["code_sortie"] == 1
     tiers = [t for t in scan["phases"]["avant_consentement"]["trouvailles"] if t["categorie"] == "tiers"]
-    assert len(tiers) == 5 and all(set(t) <= {"type", "hote", "url", "nom", "domaine", "traceur", "categorie"}
+    assert len(tiers) == 5 and all(set(t) <= {"type", "hote", "url", "nom", "domaine", "traceur", "categorie", "pages"}
                                    for t in tiers)
 
 
@@ -41,7 +41,7 @@ def test_SC2_bis_cmp_reconnue_a_son_cookie_de_choix(cookie, cmp_):
     scan = construire(cookies=[(cookie, ".exemple.test")])
     avant = scan["phases"]["avant_consentement"]
     assert avant["trouvailles"] == [{"type": "cookie", "nom": cookie, "domaine": ".exemple.test", "traceur": cmp_,
-                                     "categorie": "cmp"}]
+                                     "categorie": "cmp", "pages": ["accueil"]}]
     assert avant["cookies_autres"] == [] and scan["code_sortie"] == 0
     assert ", 1 cmp, " in resume(scan)
 

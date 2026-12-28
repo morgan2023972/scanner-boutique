@@ -249,7 +249,7 @@ def test_diagnostic_compteurs_sans_adresse_et_sortie_inchangee(tmp_path):
     assert avec.out == sans.out and avec.code == sans.code and sans.err == ""
     ligne, = avec.err.splitlines()
     compteurs = json.loads(ligne.removeprefix("diagnostic du rejeu : "))
-    assert compteurs["servies"] == {"document": 1, "script": 3} and compteurs["absentes_de_l_enregistrement"] == 1
+    assert compteurs["servies"] == {"document": 4, "script": 3} and compteurs["absentes_de_l_enregistrement"] == 1
     assert compteurs["servies_par_repli"] == 1 and compteurs["erreurs_de_script"] == 1
     assert not any(mot in ligne for mot in ("example", "exemple", "http", "secret"))
 

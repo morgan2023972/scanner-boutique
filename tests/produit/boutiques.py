@@ -3,11 +3,13 @@
 Une boutique = un dossier tests/fixtures/boutiques/<nom>/ avec routes.json :
   {"url": <page de départ>, "routes": {<url sans requête>: <spec>}, "vides": [<url>, ...]}
 Une spec est {"fichier": "page.html"} (page du dossier), {"statut": 302, "location": <url>}, {"corps": "...",
-"type": "...", "entetes": {...}}, {"action": "abandon"} (connexion refusée) ou {"action": "attendre"} (jamais de
+"type": "...", "entetes": {...}}, {"gif": [largeur, hauteur], "poids": octets} (image valide, alourdie), {"action": "abandon"} (connexion refusée) ou {"action": "attendre"} (jamais de
 réponse). Une clé « POST <url> » répond à un envoi de formulaire ; {"mot_de_passe": <attendu>, "bon": <spec>,
 "faux": <spec>} y juge le champ `password`. Les envois sont notés dans `envois`. Les « vides » répondent 200 avec un corps vide. Tout le reste est une requête non prévue : abandonnée,
 notée dans `non_prevues`, et `lancer()` échoue (SG1). Aucun test ne touche le réseau : le Routeur intercepte
 `context.route("**/*")`, donc les requêtes des pages, des iframes et des bacs à sable.
+Une visite ouvre quatre pages. Une boutique dont routes.json ne cite ni collection, ni fiche produit, ni panier reçoit
+des pages neutres (PAGES_NEUTRES) : elles n'appellent aucun tiers et ne posent aucun cookie.
 """
 import json
 import os
@@ -29,9 +31,23 @@ DATE = "2026-12-22T10:00:00"
 RAPIDE = ["--date", DATE, "--observation", "0.5", "--delai", "10", "--attente-bandeau", "0.5"]
 
 
+# Aucun lien sur l'accueil : la collection est donc /collections/all, et la fiche est trouvée sur la collection.
+PAGES_NEUTRES = {
+    "collections/all": '<!doctype html><title>Collection</title><a href="/products/neutre">Produit</a>',
+    "products/neutre": "<!doctype html><title>Produit</title>",
+    "cart": "<!doctype html><title>Panier vide</title>"}
+
+
 def sans_requete(url):
     s = urlsplit(url)
     return f"{s.scheme}://{s.netloc}{s.path}"
+
+
+def gif(largeur, hauteur, poids):
+    """GIF valide de ces dimensions, complété après sa marque de fin jusqu'à `poids` octets."""
+    octets = (b"GIF89a" + largeur.to_bytes(2, "little") + hauteur.to_bytes(2, "little") + b"\x80\0\0\0\0\0\xff\xff\xff"
+              b",\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;")
+    return octets + bytes(range(256)) * ((poids - len(octets)) // 256 + 1)
 
 
 class Routeur:
@@ -42,6 +58,10 @@ class Routeur:
         self.routes = dict(data.get("routes", {}))
         for url in data.get("vides", []):
             self.routes[url] = {}
+        origine = "{0.scheme}://{0.netloc}/".format(urlsplit(self.url))
+        if not any(r.startswith(tuple(origine + c for c in ("collections/", "products/", "cart"))) for r in self.routes):
+            self.routes.update({origine + chemin: {"corps": corps, "type": TYPES[".html"]}
+                                for chemin, corps in PAGES_NEUTRES.items()})
         # Playwright n'intercepte pas la requête qui suit une réponse 3xx servie par fulfill : elle partirait sur le
         # vrai réseau. Une boutique factice redirige donc côté client (location.replace), jamais par un 3xx.
         for url, spec in self.routes.items():
@@ -92,7 +112,9 @@ class Routeur:
         entetes = dict(spec.get("entetes", {}))
         if "location" in spec:
             entetes["location"] = spec["location"]
-        if "fichier" in spec:
+        if "gif" in spec:
+            corps, type_ = gif(*spec["gif"], spec["poids"]), "image/gif"
+        elif "fichier" in spec:
             corps = (self.dossier / spec["fichier"]).read_bytes().decode("utf-8")
             if self.titre is not None:
                 corps = corps.replace("{{TITRE}}", self.titre)

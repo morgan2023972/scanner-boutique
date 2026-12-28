@@ -1,0 +1,19 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "accueil.html"},
+    "https://exemple.test/commun.js": {"fichier": "commun.js", "type": "application/javascript"},
+    "https://exemple.test/fr/collections/soins": {"fichier": "collection.html"},
+    "https://exemple.test/fr/collections/soins/products/creme": {"fichier": "produit.html"},
+    "https://exemple.test/collections/autres": {"corps": "<!doctype html><title>Autres</title>", "type": "text/html"},
+    "https://exemple.test/products/savon": {"corps": "<!doctype html><title>Savon</title>", "type": "text/html"},
+    "https://exemple.test/cart": {"fichier": "panier.html"},
+    "https://exemple.test/grande.gif": {"gif": [600, 3000], "poids": 200000}
+  },
+  "vides": [
+    "https://connect.facebook.net/fr_FR/fbevents.js",
+    "https://analytics.tiktok.com/i18n/pixel/events.js",
+    "https://inconnu.example/panier.js",
+    "https://reouverture.example/a.js"
+  ]
+}
