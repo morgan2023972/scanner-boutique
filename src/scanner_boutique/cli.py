@@ -1,7 +1,8 @@
 """scanner-boutique <url> [--json] [--pays P] [--date D] [--rapport DOSSIER --client C --boutique B]
                       [--boutique-protegee] [--enregistrer F.har | --rejouer F.har]
 
-Visite la boutique dans Chromium et relève ce qui part vers des tiers avant tout consentement, puis après un refus.
+Visite la boutique dans Chromium (accueil, une collection, une fiche produit, panier vide) et relève ce qui part vers
+des tiers avant tout consentement, puis après un refus.
 Codes : 0 rien à signaler ; 1 au moins une trouvaille « tiers » ou un constat ; 2 analyse impossible ou incomplète
 (prime sur 1).
 Sortie : texte lisible par défaut, scan.json avec --json. UTF-8, fins de ligne LF, sur les octets des flux.
@@ -11,12 +12,13 @@ import json
 import os
 import sys
 from datetime import datetime
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
 from scanner_boutique import classement, navigateur, rapport, rejeu
+from scanner_boutique.pages import COLLECTION, LIBELLES, PRODUIT, refus_adresse
 
 DELAI_DOCUMENT = 45.0  # secondes pour obtenir domcontentloaded
-DUREE_OBSERVATION = 30.0  # secondes d'observation après domcontentloaded
+DUREE_OBSERVATION = 30.0  # secondes d'observation après domcontentloaded (accueil et fiche produit)
 ATTENTE_BANDEAU = 5.0  # secondes de recherche du bandeau après l'observation
 # Boutique de développement de l'utilisateur : son mot de passe n'est jamais un argument (historique du terminal).
 VARIABLE_MOT_DE_PASSE = "SCANNER_MOT_DE_PASSE"
@@ -34,7 +36,11 @@ def parser():
     ap.add_argument("--boutique", help="boutique du rapport (obligatoire pour un dossier neuf)")
     ap.add_argument("--delai", type=float, default=DELAI_DOCUMENT, help="secondes avant « délai dépassé » (45)")
     ap.add_argument("--observation", type=float, default=DUREE_OBSERVATION,
-                    help="secondes d'observation après domcontentloaded (30)")
+                    help="secondes d'observation de l'accueil et de la fiche produit, après domcontentloaded (30)")
+    ap.add_argument("--observation-courte", type=float,
+                    help="secondes d'observation de la collection et du panier (défaut : moitié de --observation, soit 15)")
+    ap.add_argument("--page-collection", metavar="URL", help="collection à visiter (défaut : premier lien trouvé)")
+    ap.add_argument("--page-produit", metavar="URL", help="fiche produit à visiter (défaut : premier lien trouvé)")
     ap.add_argument("--attente-bandeau", type=float, default=ATTENTE_BANDEAU,
                     help="secondes de recherche du bandeau après l'observation (5)")
     ap.add_argument("--boutique-protegee", action="store_true",
@@ -64,6 +70,10 @@ def _erreur(message):
     return 2
 
 
+def _avertir(message):
+    _ecrire(sys.stderr, f"attention : {message}\n")
+
+
 def _diagnostic(compteurs):
     _ecrire(sys.stderr, "diagnostic du rejeu : " + json.dumps(compteurs, ensure_ascii=False) + "\n")
 
@@ -74,6 +84,19 @@ def url_valide(url):
         return morceaux.scheme in ("http", "https") and bool(morceaux.hostname)
     except ValueError:
         return False
+
+
+def pages_imposees(args):
+    """({rôle: adresse}, None), ou (None, message) si une adresse est invalide ou d'un autre domaine."""
+    imposees = {}
+    for role, option, adresse in ((COLLECTION, "--page-collection", args.page_collection),
+                                  (PRODUIT, "--page-produit", args.page_produit)):
+        if adresse is None:
+            continue
+        if (raison := refus_adresse(args.url, adresse)):
+            return None, f"{option} : {raison}"
+        imposees[role] = urldefrag(adresse).url
+    return imposees, None
 
 
 def mot_de_passe_pour(url):
@@ -98,7 +121,8 @@ def _lignes_bandeau(bandeau):
     elif not bandeau["detecte"]:
         texte = "aucun bandeau détecté"
     else:
-        texte = f"{bandeau['type']}, refus au premier niveau : {_oui_non(bandeau['refus_premier_niveau'])}"
+        texte = (f"{bandeau['type']}, refus au premier niveau : {_oui_non(bandeau['refus_premier_niveau'])}, "
+                 f"page : {LIBELLES[bandeau['page']]}")
     return [f"[bandeau] {texte} (demandé par Shopify : {_oui_non(bandeau['demande_par_shopify'])})"]
 
 
@@ -108,10 +132,21 @@ def _lignes_phase(nom, phase):
     lignes = []
     for t in phase["trouvailles"]:
         objet = f"cookie {t['nom']} ({t['domaine']})" if t["type"] == "cookie" else f"requete {t['hote']}"
-        lignes.append(f"[{nom}] {objet} : {t['traceur']} ({t['categorie']})")
+        lignes.append(f"[{nom}] {objet} : {t['traceur']} ({t['categorie']}) "
+                      f"[{', '.join(LIBELLES[page] for page in t['pages'])}]")
     for c in phase["cookies_autres"]:
         lignes.append(f"[{nom}] cookie {c['nom']} ({c['domaine']}) : autre cookie de la boutique (non classé)")
     return lignes
+
+
+def _ligne_page(page, comptes):
+    """Une ligne par page : statut, puis traceurs reconnus et tiers à identifier dans chaque phase observée."""
+    texte = {"sans_objet": "sans objet", "echec": "échec"}.get(page["statut"], page["statut"])
+    texte += f", {page['raison']}" if "raison" in page else ""
+    for nom, phase in (("avant consentement", "avant_consentement"), ("après refus", "apres_refus")):
+        if (compte := comptes[phase]) is not None:
+            texte += f", {nom} : {compte['traceurs_reconnus']} traceur(s) et {compte['tiers_a_identifier']} tiers à identifier"
+    return f"[page] {LIBELLES[page['role']]} {page['adresse'] or 'sans adresse'} : {texte}"
 
 
 def rendre_texte(scan):
@@ -125,6 +160,7 @@ def rendre_texte(scan):
         reposes = sum(1 for t in apres["trouvailles"] if t["categorie"] == "tiers")
         lignes.append(f"[apres_refus] fait : {reposes} cookie(s) tiers reposé(s), "
                       f"{len(apres['hotes_contactes'])} hôte(s) contacté(s) pour information")
+    lignes += [_ligne_page(page, scan["resume"]["par_page"][page["role"]]) for page in scan["pages_visitees"]]
     compte = scan["resume"]["avant_consentement"]
     cmp_ = len({t["traceur"] for t in avant["trouvailles"] if t["categorie"] == "cmp"})
     cdn = sum(1 for t in avant["trouvailles"] if t["categorie"] == "bibliotheque_cdn")
@@ -156,6 +192,8 @@ def main(argv=None, preparer_contexte=None):
             ap.error("--boutique-protegee ne sert pas avec --rejouer (une visite se rejoue sans mot de passe)")
         if args.diagnostic_rejeu and not args.rejouer:
             ap.error("--diagnostic-rejeu ne sert qu'avec --rejouer")
+        if args.rejouer and (args.page_collection or args.page_produit):
+            ap.error("--page-collection et --page-produit ne servent pas avec --rejouer (les pages sont dans la visite)")
     except SystemExit as sortie:
         return sortie.code if isinstance(sortie.code, int) else 2
     date = args.date or datetime.now().replace(microsecond=0).isoformat()
@@ -170,6 +208,9 @@ def main(argv=None, preparer_contexte=None):
         return _terminer(args, classement.echec_scan(args.url or "", args.pays, date, str(e)))
     if not url_valide(args.url):
         return _terminer(args, classement.echec_scan(args.url, args.pays, date, "URL invalide"))
+    imposees, message = pages_imposees(args)
+    if message:
+        return _terminer(args, classement.echec_scan(args.url, args.pays, date, message))
     mot_de_passe = None
     if args.boutique_protegee:
         mot_de_passe, message = mot_de_passe_pour(args.url)
@@ -185,7 +226,8 @@ def main(argv=None, preparer_contexte=None):
         observation = navigateur.observer(args.url, args.delai, args.observation, preparer_contexte,
                                            pays=args.pays, attente_bandeau=args.attente_bandeau,
                                            enregistrer=args.enregistrer, rejouer=visite,
-                                           mot_de_passe=mot_de_passe,
+                                           mot_de_passe=mot_de_passe, imposees=imposees,
+                                           observation_courte=args.observation_courte, avertir=_avertir,
                                            diagnostic=_diagnostic if args.diagnostic_rejeu else None)
     except navigateur.ErreurAcces as e:
         scan = classement.echec_scan(args.url, args.pays, date, str(e))
