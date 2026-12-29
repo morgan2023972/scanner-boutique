@@ -338,3 +338,28 @@ def test_visite_arretee_avant_le_refus_code_2_sans_phase_inventee(tmp_path):
     raison = "échec de la réouverture de la page du bandeau : page absente de l'enregistrement"
     assert r.code == 2 and data["erreurs"] == [raison]
     assert data["phases"]["apres_refus"] == {"statut": "impossible", "raison": raison, "trouvailles": [], "hotes_contactes": []}
+
+
+# ---------- une fenêtre qui s'ouvre selon le temps passé depuis une page précédente ----------
+
+@navigateur
+def test_au_rejeu_chaque_page_part_de_l_heure_de_son_ouverture_enregistree(tmp_path):
+    """Pages ouvertes à 0, 40, 65 et 95 s à l'enregistrement, à une ou deux secondes l'une de l'autre au rejeu.
+    Les scripts, dans la page comme dans un cadre, doivent lire l'écart enregistré, à la seconde près."""
+    script = ("const t = Date.now(), d = +new Date(), p = localStorage.t; localStorage.t = t;"
+              " if (p) { L('ecart' + Math.round((t - p) / 1000) + '.example/a.js'); L('date' + Math.round((d - p) / 1000) + '.example/a.js'); }"
+              " const f = document.createElement('iframe'); f.srcdoc = '<script>parent.C(Date.now())<\\/script>';"
+              " window.C = (c) => { if (p) L('cadre' + Math.round((c - p) / 1000) + '.example/a.js'); }; document.body.append(f);")
+    debuts = (0, 40, 65, 95)
+    contenu = har(*[entree(URL + CHEMINS[r], page(script), HTML, secondes=s + 1) for s, (_, r) in zip(debuts, OUVERTURES)],
+                  rechargement=None, neutres=None)
+    contenu["log"]["_scanner_boutique"].update(
+        ouvertures=[{"moment": m, "role": r, "instant": (DEBUT + timedelta(seconds=s, milliseconds=900)).isoformat()}
+                    for s, (m, r) in zip(debuts, OUVERTURES)],
+        pages={r: {"adresse": URL + c, "supposee": False} for r, c in CHEMINS.items() if c})
+    r, data = scan("rejeu-garde", "--rejouer", str(ecrire(tmp_path / "v.har", contenu)))
+    hotes = contactes(data)
+    for nom in ("ecart", "date", "cadre"):
+        lus = sorted(int(h.removeprefix(nom).removesuffix(".example")) for h in hotes if h.startswith(nom))
+        # Une seconde de marge : sur un ordinateur chargé, la page peut lire l'heure une seconde après son ouverture.
+        assert len(lus) == 3 and all(abs(lu - attendu) <= 1 for lu, attendu in zip(lus, (25, 30, 40))), (nom, lus)
