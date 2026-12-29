@@ -108,7 +108,8 @@ Deux rejeux donnent le même `scan.json` à l'octet (avec `--date`), aux limites
 - chaque page reçoit les réponses enregistrées pour elle, à défaut celles d'une page précédente, jamais d'une page suivante ;
 - le hasard (`Math.random`, `crypto`) donne toujours les mêmes tirages ;
 - les réponses sont servies une par une, dans l'ordre des demandes ;
-- l'heure des pages part de celle de l'enregistrement et avance à la seconde près ;
+- l'heure de chaque page part de celle de son ouverture à l'enregistrement et avance à la seconde près : le temps passé d'une page
+  à l'autre reste celui de l'enregistrement (une fenêtre peut s'ouvrir d'après lui) ;
 - une réponse dont le corps n'a pas pu être enregistré (page qui se recharge seule, préchargement tiré du cache) reprend celui
   reçu une autre fois à la même adresse ; une réponse revalidée (« non modifié ») reprend de même ses en-têtes manquants, dont
   son type ; un préchargement jamais reçu reste en attente au lieu d'échouer ;
@@ -516,6 +517,8 @@ Aucun test ne touche le réseau.
   devenir « page injoignable ».
 - **Rejeu allégé** : un script qui lit le contenu d'une image, d'une police ou d'une vidéo (et pas seulement ses dimensions) voit le petit
   fichier de remplacement. Les images de dimensions illisibles deviennent un point.
+- **Heure au rejeu** : si une page reste ouverte plus longtemps qu'à l'enregistrement, l'heure recule un peu à l'ouverture de la
+  suivante, qui part toujours de l'heure enregistrée.
 - **Rejeu d'un HAR** : une adresse qui porte une heure ou un tirage dans son chemin (avant le « ? »), ou une valeur courte
   différente après, n'est pas retrouvée, donc abandonnée ; un cookie posé par une réponse de redirection ou « non modifié »
   (304) n'est pas reposé, ni celui d'un script dont le déclencheur dépend d'une requête abandonnée : après refus, un
@@ -523,6 +526,9 @@ Aucun test ne touche le réseau.
   Le rejeu peut donc voir un peu moins que la visite en direct. Peuvent encore varier d'un rejeu à l'autre : ce qui tombe
   juste à la fin de l'observation, un script qui choisit selon la seconde en cours, et l'heure lue dans un Worker (celle
   du rejeu), une page qui ne cesse jamais de demander. Sur un ordinateur très chargé, une réponse lente à arriver peut changer l'ordre.
+- **Rejeu comparé au direct** : sur les vraies visites de quatre pages (28 et 29/12/2026), le code est le même. Une visite avec refus
+  est rejouée sans aucune différence ; sur deux autres, une ou deux trouvailles diffèrent (un script qui prend un autre chemin,
+  deux cookies de régie posés par une redirection).
 - **Reportés faute de source officielle lisible** : les cookies `FPID` et `FPLC` (la page Google « tag gateway » ne les
   cite pas ; seuls des blogs tiers les décrivent), les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
   les donne), `analytics.google.com` et les hôtes de Microsoft Clarity (non cités par les pages lues). Un tel hôte reste

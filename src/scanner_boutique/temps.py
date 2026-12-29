@@ -5,7 +5,8 @@ En direct, ce module ne sert pas : l'heure, le hasard et l'ordre des réponses r
 Au rejeu, `VisiteRejouee` fixe trois choses, et laisse le navigateur vivre à son rythme (minuteurs, écran, ouvriers) :
 - le hasard : ARGUMENTS (Math.random, partout) et FIGER (Math.random et crypto, dans les cadres) ;
 - l'ordre : les réponses sont servies une par une, dans l'ordre des demandes ;
-- la date : les pages partent de l'instant de l'enregistrement, puis leur heure avance normalement, à la seconde près.
+- la date : chaque page part de l'instant où elle a été ouverte à l'enregistrement, puis son heure avance normalement, à la
+  seconde près. Le temps passé d'une page à l'autre est donc celui de l'enregistrement, quelle que soit la durée du rejeu.
 """
 import re
 import time
@@ -25,6 +26,9 @@ CALME = 1.5  # secondes sans demande ni réponse avant de quitter une page : la 
 
 # ECART : millisecondes entre l'heure réelle et celle des pages. Chromium juge l'expiration des cookies à l'heure réelle :
 # un cookie posé par script pour 30 minutes doit en garder 30.
+# Un script d'initialisation ne se retire pas : à chaque page, REGLER s'ajoute aux précédents et le dernier l'emporte. Il passe
+# par un symbole, que l'énumération des noms de la fenêtre ne montre pas.
+REGLER = "window[Symbol.for('scanner-boutique')]?.(ECART);"
 FIGER = r"""((ecart) => {
   // Un tirage dépend de la ligne de code qui le demande et de son rang, pas de ce que font les autres scripts.
   const suites = new Map();
@@ -53,6 +57,7 @@ FIGER = r"""((ecart) => {
     return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c, i) => (+c ^ v[i % 32] & 15 >> +c / 4).toString(16));
   };
 
+  Object.defineProperty(window, Symbol.for('scanner-boutique'), {value: (nouveau) => { ecart = nouveau; }});
   const D = Date, reelle = D.now;
   // À la seconde près : un script qui choisit selon la milliseconde ferait un choix différent à chaque rejeu.
   D.now = function now() { return Math.floor((reelle() - ecart) / 1000) * 1000; };
@@ -161,8 +166,8 @@ class VisiteRejouee:
         self._annulees = 0  # demandes annulées par la page avant d'être servies
         self._servies = Counter()
         self._debut = time.monotonic()
-        ecart = round((time.time() - int(visite.instant.timestamp())) * 1000)
-        contexte.add_init_script(FIGER.replace("ECART", str(ecart)))
+        self._contexte = contexte
+        contexte.add_init_script(FIGER.replace("ECART", self._ecart(visite.instant)))
         contexte.route("**/*", self._recevoir)
         contexte.on("requestfinished", self._finie)
         contexte.on("requestfailed", self._finie)
@@ -171,8 +176,16 @@ class VisiteRejouee:
         page.on("framenavigated", self._document_arrive)
         page.on("pageerror", self._erreur_de_script)
 
+    @staticmethod
+    def _ecart(instant):
+        """Millisecondes à retirer à l'heure réelle pour qu'il soit `instant`, à la seconde entière : la seconde change alors
+        au même moment de la page à chaque rejeu."""
+        return str(round((time.time() - int(instant.timestamp())) * 1000))
+
     def ouvrir_la_page(self, moment, role):
         self._pages.append(ComptesDePage(moment, role))
+        if (instant := self._visite.ouverture(moment, role)):
+            self._contexte.add_init_script(REGLER.replace("ECART", self._ecart(instant)))
 
     def quitter_la_page(self):
         """Abandonne les demandes encore en file : servies plus tard, elles prendraient les réponses de la page suivante."""

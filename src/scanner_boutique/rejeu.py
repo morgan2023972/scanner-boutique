@@ -315,6 +315,11 @@ class Rejeu:
         celles d'après. Une page d'avant le refus qui manque se voit à l'absence de sa réponse (voir `contient`)."""
         return moment == "avant" or not self._ouvertures or (moment, role) in self._ouvertures
 
+    def ouverture(self, moment, role):
+        """Instant où cette page a été ouverte à l'enregistrement, ou None s'il n'est pas noté."""
+        rang = self._ouvertures.get((moment, role))
+        return rang and self._limites[rang - 1]
+
     def contient(self, url):
         """Vrai si l'enregistrement a demandé cette page, même sans recevoir de réponse."""
         return any(("GET", _sans_fragment(url)) in phase for phase in self._phases)
