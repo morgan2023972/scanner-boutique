@@ -20,6 +20,21 @@ TRACEURS_HOTES = {
     "contentsquare.net": "Contentsquare",
     "contentsquare.com": "Contentsquare",
     "klaviyo.com": "Klaviyo",
+    "clarity.ms": "Microsoft Clarity",
+    "analytics.google.com": "Google Analytics",
+    "pagead2.googlesyndication.com": "Google Ads",
+    # Pinterest et Reddit : jamais le domaine entier, que contactent aussi un bouton de partage ou un message intégré.
+    "s.pinimg.com": "Pinterest",
+    "ct.pinterest.com": "Pinterest",
+    "sc-static.net": "Snapchat Pixel",
+    "tr.snapchat.com": "Snapchat Pixel",
+    "redditstatic.com": "Reddit Pixel",
+    "alb.reddit.com": "Reddit Pixel",
+    "taboola.com": "Taboola Pixel",
+    "criteo.com": "Criteo OneTag",
+    "criteo.net": "Criteo OneTag",
+    "hotjar.com": "Hotjar",
+    "hotjar.io": "Hotjar",
 }
 
 # nom de cookie exact -> traceur
@@ -34,17 +49,41 @@ TRACEURS_COOKIES = {
     "_clsk": "Microsoft Clarity",
     "_cs_c": "Contentsquare",
     "__kla_id": "Klaviyo",
+    "FPID": "Google Analytics",
+    "FPLC": "Google Analytics",
+    "FPAU": "Google Ads",
+    "FPGSID": "Google Ads",
+    "FPGCLAW": "Google Ads",
+    "_pin_unauth": "Pinterest",
+    "_epik": "Pinterest",
+    "_derived_epik": "Pinterest",
+    "_pinterest_ct_ua": "Pinterest",
+    "_scid": "Snapchat Pixel",
+    "_scid_r": "Snapchat Pixel",
+    "_sctr": "Snapchat Pixel",
+    "_rdt_uuid": "Reddit Pixel",
+    "t_gid": "Taboola Pixel",
+    "trc_cookie_storage": "Taboola Pixel",
+    "cto_bundle": "Criteo OneTag",
+    # Mesure et publicité de Shopify : soumises au consentement, donc signalées comme celles d'un tiers.
+    "_shopify_analytics": "Shopify (statistiques)",
+    "_shop_app_analytics": "Shopify (statistiques)",
+    "_shopify_marketing": "Shopify (marketing)",
 }
-# préfixe de nom de cookie -> traceur (`_ga_<identifiant du flux>`)
-TRACEURS_COOKIES_PREFIXES = {"_ga_": "Google Analytics"}
+# préfixe de nom de cookie -> traceur (`_ga_<identifiant du flux>`, `_hjSession_<identifiant du site>`)
+TRACEURS_COOKIES_PREFIXES = {"_ga_": "Google Analytics", "_hjSessionUser_": "Hotjar", "_hjSession_": "Hotjar"}
+# domaine (suffixe) -> noms de cookies trop courants pour être attribués ailleurs que sur ce domaine
+TRACEURS_COOKIES_PAR_DOMAINE = {"doubleclick.net": {"IDE": "Google Ads", "test_cookie": "Google Ads"}}
 
 # Hôtes de Shopify : listés (hotes_contactes), jamais signalés.
-HOTES_SHOPIFY = ("shopify.com", "shopifycloud.com", "shopifysvc.com", "shopifycdn.net", "shop.app", "myshopify.com")
+HOTES_SHOPIFY = ("shopify.com", "shopifycloud.com", "shopifysvc.com", "shopifycdn.net", "shopifycdn.com",
+                 "forms.shopifyapps.com", "shop.app", "myshopify.com")
 
 # Cookies propres à Shopify : noms exacts, puis préfixes. Source : https://www.shopify.com/legal/cookies (lue le
 # 23/12/2026, « Last updated: December 14, 2026 ») pour cart, cart_currency, localization et les familles `_shopify_*`
 # et `_shop_app_*` ; `_tracking_consent` vient du critère SB5, que cette page ne cite pas. Un autre cookie Shopify
-# tombe dans `cookies_autres` tant qu'il n'a pas de source.
+# tombe dans `cookies_autres` tant qu'il n'a pas de source. Un nom de ces familles présent dans TRACEURS_COOKIES (mesure,
+# marketing) est un traceur, pas un cookie neutre.
 COOKIES_SHOPIFY = frozenset({"cart", "cart_currency", "localization", "_tracking_consent"})
 COOKIES_SHOPIFY_PREFIXES = ("_shopify_", "_shop_app_")
 
@@ -172,9 +211,12 @@ def est_hote_shopify(hote):
     return _par_suffixe(hote, dict.fromkeys(HOTES_SHOPIFY, True)) is True
 
 
-def traceur_pour_cookie(nom):
+def traceur_pour_cookie(nom, domaine=""):
+    """`domaine` : celui du cookie (avec ou sans point initial) ; il ne sert qu'aux noms trop courants."""
     if nom in TRACEURS_COOKIES:
         return TRACEURS_COOKIES[nom]
+    if (connu := (_par_suffixe(domaine.lstrip("."), TRACEURS_COOKIES_PAR_DOMAINE) or {}).get(nom)):
+        return connu
     for prefixe, traceur in TRACEURS_COOKIES_PREFIXES.items():
         if nom.startswith(prefixe) and len(nom) > len(prefixe):
             return traceur
@@ -182,8 +224,11 @@ def traceur_pour_cookie(nom):
 
 
 def est_cookie_shopify(nom):
+    if nom in TRACEURS_COOKIES:
+        return False
     return nom in COOKIES_SHOPIFY or nom in COOKIES_ACCES or nom.startswith(COOKIES_SHOPIFY_PREFIXES)
 
 
 def noms_traceurs():
-    return set(TRACEURS_HOTES.values()) | set(TRACEURS_COOKIES.values()) | set(TRACEURS_COOKIES_PREFIXES.values())
+    par_domaine = {nom for noms in TRACEURS_COOKIES_PAR_DOMAINE.values() for nom in noms.values()}
+    return {*TRACEURS_HOTES.values(), *TRACEURS_COOKIES.values(), *TRACEURS_COOKIES_PREFIXES.values(), *par_domaine}

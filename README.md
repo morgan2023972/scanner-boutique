@@ -211,7 +211,9 @@ le contenu de la visite : le garder dans un endroit privé.**
 - `categorie` : `tiers` (code 1), `cmp` (gestionnaire de consentement connu) ou `bibliotheque_cdn` (bibliothèque sur un
   CDN public : listée pour information). Un hôte absent du catalogue est un `tiers` nommé « tiers non identifié ».
 - Une trouvaille par hôte (`url` : la plus petite URL de cet hôte, sans chaîne de requête). Tri par (type, hôte ou nom,
-  domaine) ; `hotes_contactes` triés. Les cookies propres à Shopify vont dans `cookies_shopify`, sans code 1 ; un cookie
+  domaine) ; `hotes_contactes` triés. Les cookies propres à Shopify vont dans `cookies_shopify`, sans code 1,
+  sauf ceux de mesure et de publicité (`_shopify_analytics`, `_shop_app_analytics`, `_shopify_marketing`), qui sont des `tiers`
+  nommés « Shopify (statistiques) » et « Shopify (marketing) », code 1 ; un cookie
   inconnu sur le domaine de la boutique va dans `cookies_autres` (affiché en sortie texte, sans code 1) ; un cookie
   inconnu sur un domaine tiers est un `tiers` « tiers non identifié ».
 - `acces` : `public`, `mot_de_passe` (voir plus haut), ou `null` si la boutique n'a pas pu être visitée.
@@ -252,20 +254,28 @@ suit un 3xx servi par une route : une boutique factice redirige donc côté clie
 
 ## Sources du catalogue
 
-Pages officielles de l'éditeur lues le 23/12/2026 avec `scripts/lire_page.py` ; « date » est celle que la page affiche.
-Le catalogue est dans `src/scanner_boutique/catalogue.py`.
+Pages officielles de l'éditeur lues le 23/12/2026 avec `scripts/lire_page.py`, sauf celles de la V3.1e (voir sous le tableau) ;
+« date » est celle que la page affiche. Le catalogue est dans `src/scanner_boutique/catalogue.py`.
 
 | Traceur ou CMP | Source officielle | Date de la page | Confirmé par la page |
 |---|---|---|---|
 | Meta Pixel | https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/fbp-and-fbc ; https://developers.facebook.com/documentation/meta-pixel/get-started | aucune | cookie `_fbp` ; `connect.facebook.net`, `www.facebook.com` |
-| Google Analytics | https://support.google.com/analytics/answer/11397207?hl=en ; https://developers.google.com/tag-platform/security/guides/csp | CSP : 2026-12-08 | cookies `_ga`, `_ga_<id>` ; `*.google-analytics.com` |
-| Google Ads | https://business.safety.google/adscookies | aucune | cookie `_gcl_au` ; `googleadservices.com`, `doubleclick.net` |
+| Google Analytics | https://support.google.com/analytics/answer/11397207?hl=en ; https://developers.google.com/tag-platform/security/guides/csp | CSP : 2026-12-08 | cookies `_ga`, `_ga_<id>` ; `*.google-analytics.com` ; V3.1e : cookies `FPID`, `FPLC` (page de la ligne Google Ads) |
+| Google Ads | https://business.safety.google/adscookies ; https://developers.google.com/tag-platform/security/guides/csp | aucune ; 2026-12-08 | cookie `_gcl_au` ; `googleadservices.com`, `doubleclick.net` ; V3.1e : cookies `FPAU`, `FPGSID`, `FPGCLAW`, et `IDE`, `test_cookie` sur `doubleclick.net` ; `pagead2.googlesyndication.com` (seconde page) |
 | Google Tag Manager | https://developers.google.com/tag-platform/security/guides/csp | 2026-12-08 | `www.googletagmanager.com` |
 | TikTok Pixel | https://ads.tiktok.com/help/article/using-cookies-with-tiktok-pixel | juillet 2025 | cookie `_ttp` |
 | Microsoft Ads | https://learn.microsoft.com/en-us/advertising/msa-help/hlp_ba_proc_uetv2addtag | 2026-12-22 | `bat.bing.com` |
-| Microsoft Clarity | https://learn.microsoft.com/en-us/clarity/setup-and-installation/cookie-list | 2026-10-16 | cookies `_clck`, `_clsk` |
+| Microsoft Clarity | https://learn.microsoft.com/en-us/clarity/setup-and-installation/cookie-list ; https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-csp | 2026-10-16 ; 2025-08-13 | cookies `_clck`, `_clsk` ; V3.1e : `*.clarity.ms` |
 | Contentsquare | https://docs.contentsquare.com/en/web/cookies ; https://docs.contentsquare.com/en/web/content-security-policy | 2026-11-06 ; 2026-12-06 | cookie `_cs_c` ; `*.contentsquare.net`, `*.contentsquare.com` |
 | Klaviyo | https://help.klaviyo.com/hc/en-us/articles/360034666712 ; https://developers.klaviyo.com/.well-known/skills/klaviyo-vercel-shop/references/csp.md | 2026-10-26 (cookies) | cookie `__kla_id` ; `static.klaviyo.com`, `a.klaviyo.com` |
+| Pinterest | https://help.pinterest.com/en/business/article/install-the-base-code ; https://help.pinterest.com/en-gb/business/article/pinterest-tag-parameters-and-cookies | aucune ; non relue | `s.pinimg.com`, `ct.pinterest.com` (première page) ; cookies `_pin_unauth`, `_epik`, `_derived_epik`, `_pinterest_ct_ua` (seconde page, voir plus bas) |
+| Snapchat Pixel | https://developers.snap.com/marketing-api/Conversions-API/Parameters ; https://www.snap.com/privacy/cookie-information ; https://developers.snap.com/marketing-api/Ads-API/snap-pixel | aucune ; 2026-08-14 ; non relue | cookies `_scid`, `_sctr` ; `sc-static.net` (troisième page, voir plus bas) |
+| Reddit Pixel | https://business.reddithelp.com/s/article/manual-conversion-events-with-the-reddit-pixel ; https://business.reddithelp.com/s/article/cookies-and-the-reddit-pixel | non relue ; page vide sans navigateur | `redditstatic.com` (première page, voir plus bas) |
+| Taboola Pixel | https://developers.taboola.com/pixel/docs/add-the-base-pixel-manually ; https://policies.taboola.com/en/cookie-policy/ | aucune ; 2026-10-07 | cookies `t_gid`, `trc_cookie_storage` (seconde page) ; `cdn.taboola.com` (première page, voir plus bas) |
+| Criteo OneTag | https://developers.criteo.com/retailer-integration/docs/onetag | aucune | `dynamic.criteo.com` |
+| Hotjar | non publique (compte requis) | sans objet | rien : voir « sans confirmation » |
+| Shopify (statistiques) | https://www.shopify.com/legal/cookies | 2026-12-14 | cookies `_shopify_analytics`, `_shop_app_analytics` (catégorie « analytics ») |
+| Shopify (marketing) | https://www.shopify.com/legal/cookies | 2026-12-14 | cookie `_shopify_marketing` (catégorie « marketing ») |
 | OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn ; https://my.onetrust.com/articles/en_US/Knowledge/UUID-2dc719a8-4be5-8d16-1dc8-c7b4147b88e0 ; https://developer.onetrust.com/onetrust/docs/common-custom-css | aucune ; aucune ; 2025-12-15 | `cdn.cookielaw.org`, `*onetrust.com` ; cookies `OptanonConsent`, `OptanonAlertBoxClosed` ; bandeau `onetrust-banner-sdk` |
 | Cookiebot | https://support.cookiebot.com/hc/en-us/articles/360018907220-What-is-Content-Security-Protocol ; https://support.cookiebot.com/hc/en-us/articles/360003782654-Logging-and-demonstration-of-user-consents ; https://support.cookiebot.com/hc/en-us/articles/360003922714-Overriding-styles-for-the-cookie-banner-with-an-external-stylesheet | non lue ; 2023-03-08 ; 2025-03-14 | `consent.cookiebot.com`, `consentcdn.cookiebot.com` ; cookie `CookieConsent` ; bandeau `CybotCookiebotDialog` |
 | Pandectes | https://help.pandectes.io/en/article/logging-and-demonstration-of-user-consents-1s3wdys/ ; https://help.pandectes.io/en/article/custom-styling-with-css-legacy-banner-1qt8dtl/ | 15/10/2025 ; 05/10/2026 | cookie `_pandectes_gdpr` ; bandeau `pandectes-banner` (« Legacy Banner ») |
@@ -278,6 +288,15 @@ Les pages des cookies de choix et des bandeaux (OneTrust, Cookiebot, Pandectes) 
 lecture web et non par `scripts/lire_page.py`, ces hôtes n'étant pas joignables depuis l'environnement de codage : à relire
 avec `lire_page.py`. `shouldShowBanner()` et `getRegion()` : https://shopify.dev/docs/api/customer-privacy.
 
+**Sources de la V3.1e (30/12/2026).** `scripts/lire_page.py` n'a pu lire aucune de ces pages : le réseau de l'environnement de
+codage les refuse. Elles ont été lues par un outil de lecture web **qui résume**, et restent à relire avec `lire_page.py`. Trois
+points n'ont pas été relus du tout pendant le codage :
+
+- les cookies de Pinterest : la page a été lue pendant la rédaction des critères, avec le même genre d'outil ;
+- `sc-static.net`, `redditstatic.com` et `cdn.taboola.com` : pages « snap-pixel », « manual-conversion-events… » et
+  « add-the-base-pixel-manually », sources de ces hôtes dans le README de l'analyseur de thème ;
+- les hôtes de Shopify `shopifycdn.com` et `forms.shopifyapps.com` : ils viennent des critères, sans page officielle.
+
 Cookies propres à Shopify : https://www.shopify.com/legal/cookies (« Last updated: December 14, 2026 ») confirme `cart`,
 `cart_currency`, `localization` et les familles `_shopify_*` et `_shop_app_*`. `_tracking_consent` vient du critère SB5 ;
 la page ne le cite pas.
@@ -287,7 +306,10 @@ Cookies d'accès à une boutique protégée, `_shopify_essential` et `storefront
 gère les deux noms. Formulaire de mot de passe : https://shopify.dev/docs/api/liquid/tags/form (`storefront_password`).
 
 **Dans le catalogue sans confirmation par la page lue** (le critère d'acceptation les impose ou l'usage les justifie) :
-les cookies `_uetvid` et `_uetsid` (Microsoft Ads) et l'hôte `analytics.tiktok.com` (TikTok Pixel).
+les cookies `_uetvid` et `_uetsid` (Microsoft Ads) et l'hôte `analytics.tiktok.com` (TikTok Pixel) ; depuis la V3.1e, les hôtes
+`analytics.google.com` (Google Analytics : la page ne cite que `*.google.com`), `tr.snapchat.com` (Snapchat Pixel), `alb.reddit.com`
+(Reddit Pixel), `criteo.net` (Criteo OneTag), `hotjar.com` et `hotjar.io` (Hotjar), et les cookies `_scid_r` (Snapchat Pixel),
+`_rdt_uuid` (Reddit Pixel), `cto_bundle` (Criteo OneTag), `_hjSessionUser_<id>` et `_hjSession_<id>` (Hotjar).
 
 ## Le kit factory
 
@@ -529,11 +551,14 @@ Aucun test ne touche le réseau.
 - **Rejeu comparé au direct** : sur les vraies visites de quatre pages (28 et 29/12/2026), le code est le même. Une visite avec refus
   est rejouée sans aucune différence ; sur deux autres, deux ou trois trouvailles diffèrent (un script qui prend un autre chemin,
   deux cookies de régie posés par une redirection).
-- **Reportés faute de source officielle lisible** : les cookies `FPID` et `FPLC` (la page Google « tag gateway » ne les
-  cite pas ; seuls des blogs tiers les décrivent), les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
-  les donne), `analytics.google.com` et les hôtes de Microsoft Clarity (non cités par les pages lues). Un tel hôte reste
-  signalé en code 1 comme « tiers non identifié » ; un tel cookie posé sur le domaine de la boutique est listé dans
-  `cookies_autres`. Les cookies Shopify autres que ceux de la page officielle (`cart_sig`, `keep_alive`…) y tombent aussi.
+- **Reportés faute de source officielle lisible** : les hôtes de Pandectes et de Consentmo (aucune page de l'éditeur ne
+  les donne). Un tel hôte reste signalé en code 1 comme « tiers non identifié ». Les cookies Shopify autres que ceux de la
+  page officielle (`cart_sig`, `keep_alive`…) sont listés dans `cookies_autres`.
+- **Laissés sans nom exprès** (« tiers non identifié », code 1) : `www.google.com` et ses équivalents nationaux, qui servent à la
+  publicité mais aussi au contrôle anti-robot ; `www.pinterest.com`, `i.pinimg.com` et `www.reddit.com`, contactés par un bouton de
+  partage, une image ou un message intégré ; le cookie `MUID` de `bing.com`, partagé par Microsoft Clarity et Microsoft
+  Advertising. `IDE` et `test_cookie` ne sont attribués à Google que sur `doubleclick.net`. À l'inverse, `redditstatic.com` est
+  nommé « Reddit Pixel » même si c'est un message Reddit intégré, et non le pixel, qui le contacte.
 - Le domaine de la boutique est l'hôte saisi (sans `www.`), l'hôte final et leurs sous-domaines, sans liste publique des
   suffixes : sur `boutique.exemple.fr`, un script servi par `cdn.exemple.fr` est signalé comme tiers non identifié.
 - Les bibliothèques sur CDN public (`bibliotheque_cdn`) sont listées pour information : l'adresse IP du visiteur part

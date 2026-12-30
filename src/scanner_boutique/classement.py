@@ -188,7 +188,7 @@ def _classer_cookies(cookies, boutique):
             continue
         if (cmp_ := catalogue.cmp_pour_cookie(nom)):
             traceur, categorie = cmp_, "cmp"
-        elif (connu := catalogue.traceur_pour_cookie(nom)):
+        elif (connu := catalogue.traceur_pour_cookie(nom, domaine)):
             traceur, categorie = connu, "tiers"
         elif _de_la_boutique(domaine.lstrip(".").lower(), boutique):
             autres.append({"nom": nom, "domaine": domaine})
