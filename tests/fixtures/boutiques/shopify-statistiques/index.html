@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Aucun bandeau en France : seuls les cookies de mesure de Shopify sont posés</title>
+<script>
+window.Shopify = {shop: "exemple.test", customerPrivacy: {
+  getRegion: function () { return "FRIDF"; }, shouldShowBanner: function () { return false; }}};
+["_shopify_analytics=a", "_shopify_marketing=m", "_shopify_essential=e", "_shopify_y=y", "_shopify_analytics_test=t"].forEach(
+  function (cookie) { document.cookie = cookie + "; domain=.exemple.test; path=/"; });
+</script>
+<script async src="https://extensions.shopifycdn.com/app/a.js"></script>
+</head>
+<body>
+<h1>Boutique</h1>
+</body>
+</html>
