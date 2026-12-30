@@ -268,10 +268,10 @@ Pages officielles de l'éditeur lues le 23/12/2026 avec `scripts/lire_page.py`, 
 | Microsoft Clarity | https://learn.microsoft.com/en-us/clarity/setup-and-installation/cookie-list ; https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-csp | 2026-10-16 ; 2025-08-13 | cookies `_clck`, `_clsk` ; V3.1e : `*.clarity.ms` |
 | Contentsquare | https://docs.contentsquare.com/en/web/cookies ; https://docs.contentsquare.com/en/web/content-security-policy | 2026-11-06 ; 2026-12-06 | cookie `_cs_c` ; `*.contentsquare.net`, `*.contentsquare.com` |
 | Klaviyo | https://help.klaviyo.com/hc/en-us/articles/360034666712 ; https://developers.klaviyo.com/.well-known/skills/klaviyo-vercel-shop/references/csp.md | 2026-10-26 (cookies) | cookie `__kla_id` ; `static.klaviyo.com`, `a.klaviyo.com` |
-| Pinterest | https://help.pinterest.com/en/business/article/install-the-base-code ; https://help.pinterest.com/en-gb/business/article/pinterest-tag-parameters-and-cookies | aucune ; non relue | `s.pinimg.com`, `ct.pinterest.com` (première page) ; cookies `_pin_unauth`, `_epik`, `_derived_epik`, `_pinterest_ct_ua` (seconde page, voir plus bas) |
-| Snapchat Pixel | https://developers.snap.com/marketing-api/Conversions-API/Parameters ; https://www.snap.com/privacy/cookie-information ; https://developers.snap.com/marketing-api/Ads-API/snap-pixel | aucune ; 2026-08-14 ; non relue | cookies `_scid`, `_sctr` ; `sc-static.net` (troisième page, voir plus bas) |
-| Reddit Pixel | https://business.reddithelp.com/s/article/manual-conversion-events-with-the-reddit-pixel ; https://business.reddithelp.com/s/article/cookies-and-the-reddit-pixel | non relue ; page vide sans navigateur | `redditstatic.com` (première page, voir plus bas) |
-| Taboola Pixel | https://developers.taboola.com/pixel/docs/add-the-base-pixel-manually ; https://policies.taboola.com/en/cookie-policy/ | aucune ; 2026-10-07 | cookies `t_gid`, `trc_cookie_storage` (seconde page) ; `cdn.taboola.com` (première page, voir plus bas) |
+| Pinterest | https://help.pinterest.com/en/business/article/install-the-base-code ; https://help.pinterest.com/en-gb/business/article/pinterest-tag-parameters-and-cookies | aucune ; aucune | `s.pinimg.com`, `ct.pinterest.com` ; cookies `_pin_unauth`, `_epik`, `_derived_epik`, `_pinterest_ct_ua` |
+| Snapchat Pixel | https://developers.snap.com/marketing-api/Conversions-API/Parameters ; https://www.snap.com/privacy/cookie-information ; https://developers.snap.com/marketing-api/Ads-API/snap-pixel | aucune ; 2026-08-14 ; aucune | cookies `_scid`, `_sctr` ; `sc-static.net` |
+| Reddit Pixel | https://business.reddithelp.com/s/article/manual-conversion-events-with-the-reddit-pixel ; https://business.reddithelp.com/s/article/cookies-and-the-reddit-pixel | non relues | `redditstatic.com` (première page, voir plus bas) |
+| Taboola Pixel | https://developers.taboola.com/pixel/docs/add-the-base-pixel-manually ; https://policies.taboola.com/en/cookie-policy/ | non relue ; 2026-10-07 | cookies `t_gid`, `trc_cookie_storage` (seconde page) ; `cdn.taboola.com` (première page, voir plus bas) |
 | Criteo OneTag | https://developers.criteo.com/retailer-integration/docs/onetag | aucune | `dynamic.criteo.com` |
 | Hotjar | non publique (compte requis) | sans objet | rien : voir « sans confirmation » |
 | Shopify (statistiques) | https://www.shopify.com/legal/cookies | 2026-12-14 | cookies `_shopify_analytics`, `_shop_app_analytics` (catégorie « analytics ») |
@@ -288,13 +288,13 @@ Les pages des cookies de choix et des bandeaux (OneTrust, Cookiebot, Pandectes) 
 lecture web et non par `scripts/lire_page.py`, ces hôtes n'étant pas joignables depuis l'environnement de codage : à relire
 avec `lire_page.py`. `shouldShowBanner()` et `getRegion()` : https://shopify.dev/docs/api/customer-privacy.
 
-**Sources de la V3.1e (30/12/2026).** `scripts/lire_page.py` n'a pu lire aucune de ces pages : le réseau de l'environnement de
-codage les refuse. Elles ont été lues par un outil de lecture web **qui résume**, et restent à relire avec `lire_page.py`. Trois
-points n'ont pas été relus du tout pendant le codage :
+**Sources de la V3.1e (30/12/2026).** Les pages de Pinterest et de Snap ont été lues avec `scripts/lire_page.py`. Celles de
+Google, de Microsoft Clarity, de Criteo et de Shopify, et la politique de cookies de Taboola, ont été lues par un outil de lecture
+web **qui résume**, le réseau de l'environnement de codage refusant ces hôtes : à relire avec `lire_page.py`. Pas relus :
 
-- les cookies de Pinterest : la page a été lue pendant la rédaction des critères, avec le même genre d'outil ;
-- `sc-static.net`, `redditstatic.com` et `cdn.taboola.com` : pages « snap-pixel », « manual-conversion-events… » et
-  « add-the-base-pixel-manually », sources de ces hôtes dans le README de l'analyseur de thème ;
+- `redditstatic.com` : les pages de Reddit sont vides sans navigateur, et `--navigateur` ne charge aucune page dans cet environnement ;
+- `cdn.taboola.com` : l'adresse de la page « add-the-base-pixel-manually » n'a rendu que l'accueil de la documentation.
+  Ces deux pages sont les sources de ces hôtes dans le README de l'analyseur de thème ;
 - les hôtes de Shopify `shopifycdn.com` et `forms.shopifyapps.com` : ils viennent des critères, sans page officielle.
 
 Cookies propres à Shopify : https://www.shopify.com/legal/cookies (« Last updated: December 14, 2026 ») confirme `cart`,
