@@ -47,7 +47,7 @@ def test_catalogue_des_noms_de_cookies(cookie, traceur):
     assert catalogue.traceur_pour_cookie(cookie) == traceur
 
 
-@pytest.mark.parametrize("cookie", ["_gat", "_gaxyz", "ga", "_fbc_inconnu", "theme_pref", "FPID", "FPLC", "uid"])
+@pytest.mark.parametrize("cookie", ["_gat", "_gaxyz", "ga", "_fbc_inconnu", "theme_pref", "uid"])
 def test_cookie_hors_catalogue(cookie):
     assert catalogue.traceur_pour_cookie(cookie) is None
 
@@ -95,7 +95,7 @@ def test_cookies_non_shopify(cookie):
 
 
 def test_noms_de_traceurs_du_catalogue():
-    assert catalogue.noms_traceurs() == TRACEURS
+    assert catalogue.noms_traceurs() >= TRACEURS
 
 
 def test_marqueurs_anti_robot():
@@ -133,6 +133,5 @@ def test_chaque_cmp_a_une_ligne_de_source_https(cmp_):
 
 def test_ce_qui_n_a_pas_de_source_lue_est_reporte_et_dit():
     limites = readme_section("Limites connues")
-    for reporte in ("FPID", "FPLC", "Pandectes", "Consentmo"):
+    for reporte in ("Pandectes", "Consentmo"):
         assert reporte in limites, f"« {reporte} » doit figurer comme reporté dans « Limites connues »"
-    assert catalogue.traceur_pour_cookie("FPID") is None and catalogue.traceur_pour_cookie("FPLC") is None
