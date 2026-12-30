@@ -294,8 +294,11 @@ web **qui résume**, le réseau de l'environnement de codage refusant ces hôtes
 
 - `redditstatic.com` : les pages de Reddit sont vides sans navigateur, et `--navigateur` ne charge aucune page dans cet environnement ;
 - `cdn.taboola.com` : l'adresse de la page « add-the-base-pixel-manually » n'a rendu que l'accueil de la documentation.
-  Ces deux pages sont les sources de ces hôtes dans le README de l'analyseur de thème ;
-- les hôtes de Shopify `shopifycdn.com` et `forms.shopifyapps.com` : ils viennent des critères, sans page officielle.
+  Ces deux pages sont les sources de ces hôtes dans le README de l'analyseur de thème .
+
+Hôtes de Shopify ajoutés en V3.1e : https://help.shopify.com/en/manual/sell-in-person/shopify-pos/setting-up-your-network-for-shopify-pos
+(aucune date, lue par le même outil qui résume) cite `extensions.shopifycdn.com` et `shopifyapps.com` parmi les domaines à
+autoriser. Elle ne cite pas `fonts.shopifycdn.com`, qui vient des critères. Seul `forms.shopifyapps.com` est au catalogue.
 
 Cookies propres à Shopify : https://www.shopify.com/legal/cookies (« Last updated: December 14, 2026 ») confirme `cart`,
 `cart_currency`, `localization` et les familles `_shopify_*` et `_shop_app_*`. `_tracking_consent` vient du critère SB5 ;
