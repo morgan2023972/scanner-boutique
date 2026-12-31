@@ -1,0 +1,47 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><style>
+@font-face{font-family:SG;src:url(polices/space-grotesk-latin-600-normal.woff2);font-weight:600}
+@font-face{font-family:IN;src:url(polices/inter-latin-400-normal.woff2);font-weight:400}
+@font-face{font-family:IN;src:url(polices/inter-latin-600-normal.woff2);font-weight:600}
+@font-face{font-family:PM;src:url(polices/ibm-plex-mono-latin-500-normal.woff2);font-weight:500}
+:root{--encre:#10283A;--surface:#17354B;--surface2:#1D3F57;--pied:#0B1D2A;--ecume:#F3F5F4;--gris:#B9C6CF;--balise:#C8452A;--lagon:#4DB8AE;--filet:#2E4C62;--fort:#6B8BA3}
+*{box-sizing:border-box;margin:0}
+body{width:1920px;height:1080px;overflow:hidden;background:var(--encre);color:var(--ecume);font:400 36px/1.5 IN}
+header{position:absolute;left:120px;right:120px;top:56px;display:flex;justify-content:space-between;align-items:center;font:600 34px SG}
+header span:last-child{font:500 24px PM;letter-spacing:.06em;color:var(--gris)}
+.plan{position:absolute;left:120px;right:120px;top:140px;height:700px;display:none;flex-direction:column;justify-content:center;gap:36px}
+h1{font:600 104px/1.1 SG;text-wrap:balance;overflow-wrap:anywhere}h2{font:600 84px/1.14 SG;text-wrap:balance}h3{font:600 42px/1.2 SG}
+.mono{font:500 28px PM;letter-spacing:.06em;color:var(--gris)}
+.sous{font-size:44px;color:var(--gris);max-width:1300px}
+.cartes{display:grid;grid-template-columns:repeat(3,1fr);gap:32px}
+.carte{background:var(--surface);border:1px solid var(--filet);border-radius:8px;padding:44px;height:310px;display:flex;flex-direction:column;justify-content:space-between}
+.absente{background:none;border:2px dashed var(--fort)}
+.etat{display:flex;align-items:center;gap:14px;font-weight:600;font-size:32px}
+.ic{width:44px;height:44px;fill:none;stroke:var(--ecume);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ic.lagon{stroke:var(--lagon)}
+.compte{display:flex;align-items:center;gap:64px}.chiffre{font:600 400px/1 SG}.grande .ic{width:260px;height:260px;display:block}
+.feuille{background:#fff;color:var(--encre);border-radius:8px;padding:28px 64px;display:flex;flex-direction:column;gap:18px}
+.feuille .mono,.outil p,.reste{color:#4A5D6B}.outil{border-top:1px solid #d5dde2;padding-top:18px}.outil h3,.pastille{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.outil p{font-size:32px;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.reste{font-size:32px;border-top:1px solid #d5dde2;padding-top:18px}
+.pastilles{display:flex;gap:16px 20px;flex-wrap:wrap;align-items:center}.suite{color:var(--gris)}.pastille{max-width:100%;border:2px solid var(--ecume);border-radius:99px;padding:8px 36px;font-weight:600}
+.ligne .mono{margin-bottom:16px}.frise{display:flex;align-items:center;gap:72px}
+.frise span{position:relative;flex:1;background:var(--surface);border:1px solid var(--filet);border-radius:8px;padding:28px 20px;text-align:center;font-weight:600;font-size:34px;white-space:nowrap}
+.frise .fort{background:var(--surface2);border:3px solid var(--ecume)}
+.frise span+span::before{content:"";position:absolute;left:-58px;top:50%;width:40px;border-top:3px solid var(--fort)}
+.frise span+span::after{content:"";position:absolute;left:-32px;top:calc(50% - 6px);width:12px;height:12px;border:solid var(--fort);border-width:3px 3px 0 0;transform:rotate(45deg)}
+.etape{display:flex;align-items:center;gap:32px;font-size:46px}.etape b{width:80px;height:80px;border-radius:50%;border:3px solid var(--ecume);font:600 42px/74px SG;text-align:center}
+.logo{height:200px;display:block}.limite{border-left:3px solid var(--fort);padding-left:28px;color:var(--gris);font-size:34px;max-width:1500px}
+footer{position:absolute;left:0;right:0;bottom:0;height:200px;background:var(--pied);display:flex;align-items:center;justify-content:center;padding:0 200px;text-align:center;font-size:38px;line-height:1.4;text-wrap:balance}
+</style><body><header><img src="logo.svg" alt="Amer Web" height="72"><span id="coin"></span></header><main></main><footer></footer><script>
+let P=[];const doux=x=>{x=Math.min(1,Math.max(0,x));return 1-Math.pow(1-x,3)};
+// Affiche l'instant t et renvoie une signature : deux signatures égales = deux images identiques.
+function preparer(plans,coin){document.getElementById('coin').textContent=coin;let d=0;
+  document.querySelector('main').innerHTML=plans.map(p=>`<section class="plan">${p.html}</section>`).join('');
+  P=plans.map((p,i)=>{const s={...p,debut:d,el:document.querySelectorAll('.plan')[i]};d+=p.duree;
+    s.anims=[...s.el.querySelectorAll('.a')].map(e=>[e,+e.dataset.a]);return s});
+  return document.fonts.ready.then(()=>Promise.all([...document.fonts].map(f=>f.load()))).then(()=>d)}
+function rendre(t){const p=P.findLast(p=>t>=p.debut-1e-6),r=t-p.debut,sig=[p.cle];
+  for(const q of P)q.el.style.display=q===p?'flex':'none';
+  for(const[e,a]of p.anims){const o=doux((r-a)/.5);e.style.opacity=o;e.style.transform=o===1?'':`translateY(${(1-o)*18}px)`;sig.push(o.toFixed(4))}
+  const f=1-doux((r-p.duree+.3)/.3);p.el.style.opacity=f;sig.push(f.toFixed(4));
+  document.querySelector('footer').textContent=p.dit;return sig.join()}
+function debordements(){return P.flatMap(p=>{p.el.style.display='flex';const l=[...p.el.querySelectorAll('*'),p.el].filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+2&&!e.matches('.outil h3,.pastille')).map(e=>p.cle+': '+e.textContent.slice(0,40));
+  if(p.el.scrollHeight>702)l.push(p.cle+': trop haut '+p.el.scrollHeight);p.el.style.display='none';return l})}
+</script></body></html>

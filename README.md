@@ -243,6 +243,29 @@ l'analyseur, empreintes SHA-256 vérifiées par les tests).
   déjà une source `dynamique`, si `scan.json` existe déjà, ou si le scan échoue (code 2 : ni `scan.json` ni source).
   Le dossier est contrôlé avant l'ouverture du navigateur.
 
+## Vidéo du rapport client
+
+```
+scanner-boutique video <donnees.json> <sortie.mp4> [--voix DOSSIER]
+scanner-boutique video <donnees.json> --images DOSSIER
+```
+
+Fabrique une vidéo MP4 (H.264, 1920×1080, 25 images par seconde) qui résume le rapport d'un client, en une minute à une minute
+trente. L'interface des rapports de l'analyseur prépare les données et lance cette commande ; le format est `video-v1`
+(`tests/fixtures/contrat-video-v1/CONTRAT.md`, copié à l'identique dans les deux dépôts).
+
+- Installation : `pip install ".[video]"` ajoute `imageio-ffmpeg`, qui contient ffmpeg. Le scan n'en a pas besoin.
+- Tout se passe sur l'ordinateur : Chromium dessine `video/page.html` réseau coupé, ffmpeg assemble les images.
+- Les phrases dites sont fixes (`PHRASES` de `video/scenario.py`) ; ce qui est propre au client est seulement affiché. La voix
+  s'enregistre donc une seule fois : un fichier `<clé>.wav` par phrase (48 kHz, mono, 16 bits). **Elle n'est pas dans ce
+  dépôt** : c'est une donnée personnelle. Sans `--voix`, ou s'il manque une phrase (elle est nommée), la vidéo n'a que
+  ses sous-titres.
+- La vidéo ne dit jamais plus que le rapport : une vérification non faite est montrée « Non vérifié », une page non
+  visitée est nommée, et la coche n'apparaît que s'il ne reste rien à signaler.
+- Codes : 0 vidéo écrite ; 2 vidéo impossible (données illisibles, aucune vérification aboutie, ffmpeg ou Chromium absent,
+  interruption). Le fichier n'est remplacé qu'à la fin : une vidéo précédente reste intacte.
+- `--images` écrit une image de contrôle par plan, sans ffmpeg.
+
 ## Tests hors ligne : les boutiques factices
 
 Aucun test n'accède au réseau. Chaque boutique de `tests/fixtures/boutiques/<nom>/` a un `routes.json` ; le Routeur de
@@ -572,6 +595,9 @@ Aucun test ne touche le réseau.
   pages ne sont pas couverts. Ce qui ne part qu'après un autre clic que le refus, ou après plus de 30 s (15 s sur la collection et le
   panier), n'est pas vu. Une seule collection et une seule fiche sont vues : un traceur propre à une autre n'apparaît pas. L'observation
   de 30 s vient de listes d'hôtes stables entre 30 et 60 s sur 7 boutiques mesurées les 19 et 22/12.
+- **Vidéo** : trois outils sont montrés au plus, le reste est renvoyé au rapport. Un nom d'outil trop long est coupé par « … ». Si la
+  commande est tuée sans pouvoir se terminer, un fichier `.<nom>.partiel.mp4` reste à côté de la vidéo ; la suivante le remplace.
+  Le job Windows ne fabrique pas de vidéo (il n'a pas Chromium) : elle est éprouvée sous Linux en CI.
 - Playwright n'intercepte pas la requête qui suit un 3xx servi par une route : les boutiques factices ne simulent pas de
   redirection serveur (celle de `/password` est faite côté client) ; la détection de `/password` lit l'URL finale après
   l'observation.
