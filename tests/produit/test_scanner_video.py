@@ -422,6 +422,43 @@ def test_VC3_enregistrement_manquant_sous_titres_seuls(tmp_path):
     assert "Audio" not in t and 40 <= duree <= 60
 
 
+MESURE = r"""
+import resource, subprocess, sys
+from contextlib import contextmanager
+from scanner_boutique.video import fabrication
+
+image = subprocess.run([fabrication.ffmpeg(), "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080", "-frames:v",
+                        "1", "-f", "mjpeg", "-"], stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout
+
+class Page:
+    def evaluate(self, _, instant):
+        return instant
+
+    def screenshot(self, **_):
+        return image
+
+@contextmanager
+def page(plans, coin):
+    yield Page(), 12, []
+
+fabrication._page = page
+fabrication.fabriquer([], "", sys.argv[1])
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024)
+"""
+
+
+@ffmpeg_requis
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="mémoire mesurée sous Linux seulement")
+def test_VA5_ffmpeg_reste_sobre_en_memoire(tmp_path):
+    """Un ordinateur de bureau a parfois peu de mémoire libre : ffmpeg, sans Chromium, tient en moins de 350 Mo."""
+    r = subprocess.run([sys.executable, "-c", MESURE, "video.mp4"], cwd=tmp_path, stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=120,
+                       env={**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONUTF8": "1"})
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+    assert (tmp_path / "video.mp4").is_file()
+    assert int(r.stdout) < 350
+
+
 # ---------- VC : échec ----------
 
 def test_VC1_aucune_verification_aboutie(tmp_path):
