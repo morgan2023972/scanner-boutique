@@ -127,9 +127,11 @@ def fabriquer(plans, coin, sortie, bande=None):
                     w.setframerate(CADENCE)
                     w.writeframes(bande)
                 son = ["-i", str(voix), "-c:a", "aac", "-b:a", "128k"]
-            commande = [programme, "-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(IPS),
-                        "-i", "-", *son, "-vf", "scale=in_range=pc:out_range=tv,format=yuv420p", "-c:v", "libx264",
-                        "-crf", "20", "-preset", "medium", "-movflags", "+faststart", str(partiel)]
+            # Peu de fils et peu d'images d'avance : 230 Mo au lieu de 570 pour ffmpeg, sur un PC qui en manque.
+            commande = [programme, "-y", "-loglevel", "error", "-f", "image2pipe", "-threads", "1", "-c:v", "mjpeg",
+                        "-framerate", str(IPS), "-i", "-", *son, "-vf", "scale=in_range=pc:out_range=tv,format=yuv420p", "-c:v", "libx264",
+                        "-crf", "20", "-preset", "veryfast", "-threads", "2", "-rc-lookahead", "5",
+                        "-filter_threads", "1", "-movflags", "+faststart", str(partiel)]
             with _page(plans, coin) as (page, duree, trop):
                 assemblage = subprocess.Popen(commande, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=journal)
                 try:
