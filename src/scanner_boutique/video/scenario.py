@@ -20,6 +20,8 @@ PHRASES = {
                "reste actif quand il refuse les cookies.",
     "verifie_partiel": "Cette fois, toutes les vérifications n'ont pas été faites. Celles qui manquent sont indiquées à "
                        "l'écran, et je n'en tire aucune conclusion.",
+    "verifie_prospect": "J'ai visité votre boutique comme un client. Le code de votre thème n'a pas été analysé : il me "
+                        "faudrait votre accord pour y accéder.",
     "nombre": "Voici le nombre d'outils de suivi qui se déclenchent avant que le visiteur ait donné son accord.",
     "nombre_zero": "Dans ce que j'ai pu vérifier, aucun outil de suivi ne se déclenche avant l'accord du visiteur.",
     "nombre_theme": "D'après le code de votre thème, voici le nombre d'outils de suivi prévus pour se déclencher avant "
@@ -45,6 +47,9 @@ PHRASES = {
     "portee": "Ce diagnostic est technique et ne constitue pas un avis juridique. Ses limites sont écrites dans "
               "votre rapport.",
 }
+
+# Phrase dite à la place d'une autre tant que celle-ci n'est pas enregistrée.
+REMPLACANTES = {"verifie_prospect": "verifie_partiel"}
 
 # Phrase PD1 du scanner (V3.1d), reprise mot pour mot par le rapport et la vidéo.
 LIMITE_VISITE = (
@@ -137,6 +142,21 @@ def _limites(d):
     return f"{LIMITE_VISITE}<br>{debut} cette fois : {escape(', '.join(absentes))}."
 
 
+def _cle_verifie(faits):
+    """La phrase qui correspond à ce qui a été vérifié."""
+    if all(etat == "fait" for etat in faits.values()):
+        return "verifie"
+    if faits == {"theme": "non_fait", "avant": "fait", "refus": "fait"}:
+        return "verifie_prospect"  # boutique visitée en entier, sans accès au thème
+    return "verifie_partiel"
+
+
+def remplacer(plan):
+    """Donne au plan sa phrase remplaçante ; le sous-titre suit toujours la voix."""
+    plan["cle"] = REMPLACANTES[plan["cle"]]
+    plan["dit"] = _typographie(PHRASES[plan["cle"]])
+
+
 def plans(d):
     """Liste ordonnée de plans : {cle, dit, html, duree, lecture} ; `d` a passé donnees.verifier."""
     faits = d["verifications"]
@@ -155,7 +175,7 @@ def plans(d):
          _a(0.2, "[ DIAGNOSTIC COOKIES ET TRACEURS ]", "mono")
          + _a(0.5, f'<h1>{escape(d["boutique"])}</h1>')
          + _a(1.0, f'<p class="sous">Analyse du {escape(d["date"])}</p>'))
-    plan("verifie" if all(etat == "fait" for etat in faits.values()) else "verifie_partiel",
+    plan(_cle_verifie(faits),
          _a(0.2, "<h2>Ce que j'ai vérifié</h2>") + _verifications(d))
 
     if avant:
