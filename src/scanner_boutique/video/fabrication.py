@@ -113,41 +113,29 @@ def images(plans, coin, dossier):
 
 
 def fabriquer(plans, coin, sortie, bande=None):
-    """Écrit `sortie` d'un seul coup, à la fin ; renvoie (durée, textes qui débordent)."""
+    """Écrit `sortie` d'un seul coup, à la fin ; renvoie (durée, textes qui débordent).
+
+    Chromium dessine tout, se ferme, puis ffmpeg assemble : jamais les deux en mémoire en même temps."""
     programme, sortie = ffmpeg(), Path(sortie)
     partiel = sortie.with_name(f".{sortie.stem}.partiel.mp4")
     try:
-        with tempfile.TemporaryDirectory() as travail, open(Path(travail) / "ffmpeg.txt", "w+b") as journal:
+        with tempfile.TemporaryDirectory() as travail:
+            travail = Path(travail)
             son = []
             if bande:
-                voix = Path(travail) / "voix.wav"
-                with wave.open(str(voix), "wb") as w:
+                with wave.open(str(travail / "voix.wav"), "wb") as w:
                     w.setnchannels(1)
                     w.setsampwidth(2)
                     w.setframerate(CADENCE)
                     w.writeframes(bande)
-                son = ["-i", str(voix), "-c:a", "aac", "-b:a", "128k"]
-            # Peu de fils et peu d'images d'avance : 230 Mo au lieu de 570 pour ffmpeg, sur un PC qui en manque.
-            commande = [programme, "-y", "-loglevel", "error", "-f", "image2pipe", "-threads", "1", "-c:v", "mjpeg",
-                        "-framerate", str(IPS), "-i", "-", *son, "-vf", "scale=in_range=pc:out_range=tv,format=yuv420p", "-c:v", "libx264",
-                        "-crf", "20", "-preset", "veryfast", "-threads", "2", "-rc-lookahead", "5",
-                        "-filter_threads", "1", "-movflags", "+faststart", str(partiel)]
+                son = ["-i", str(travail / "voix.wav"), "-c:a", "aac", "-b:a", "128k"]
             with _page(plans, coin) as (page, duree, trop):
-                assemblage = subprocess.Popen(commande, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=journal)
-                try:
-                    _dessiner(page, duree, assemblage.stdin)
-                    assemblage.stdin.close()
-                    code = assemblage.wait()
-                except (BrokenPipeError, OSError):  # ffmpeg s'est arrêté : son message dit pourquoi
-                    code = assemblage.wait() or 1
-                finally:
-                    if assemblage.poll() is None:
-                        assemblage.kill()
-                        assemblage.wait()
-            if code:
-                journal.seek(0)
-                message = (journal.read().decode("utf-8", "replace").strip().splitlines() or ["aucun message"])[-1]
-                raise ErreurVideo(f"ffmpeg a échoué : {message}")
+                liste, total = _dessiner(page, duree, travail)
+            # Peu de fils et peu d'images d'avance : ffmpeg tient en 240 Mo.
+            _assembler([programme, "-y", "-loglevel", "error", "-threads", "1", "-f", "concat", "-i", str(liste), *son,
+                        "-vf", f"scale=in_range=pc:out_range=tv,format=yuv420p,fps={IPS}", "-frames:v", str(total),
+                        "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-threads", "2", "-rc-lookahead", "5",
+                        "-filter_threads", "1", "-movflags", "+faststart", str(partiel)], travail / "ffmpeg.txt")
             partiel.replace(sortie)
     except OSError as e:
         raise ErreurVideo(f"écriture impossible : {sortie.name} ({e.strerror or e})") from None
@@ -156,11 +144,33 @@ def fabriquer(plans, coin, sortie, bande=None):
     return duree, trop
 
 
-def _dessiner(page, duree, flux):
-    """Envoie chaque image à ffmpeg ; une image identique à la précédente n'est pas redessinée."""
-    precedente = image = None
-    for n in range(round(duree * IPS)):
+def _dessiner(page, duree, dossier):
+    """Écrit chaque image différente une seule fois ; renvoie (liste pour ffmpeg avec leurs durées, nombre d'images)."""
+    total, precedente, images = round(duree * IPS), None, []
+    for n in range(total):
         signature = page.evaluate("t => rendre(t)", n / IPS)
         if signature != precedente:
-            image, precedente = page.screenshot(type="jpeg", quality=95), signature
-        flux.write(image)
+            nom, precedente = f"{len(images):05}.jpg", signature
+            (dossier / nom).write_bytes(page.screenshot(type="jpeg", quality=95))
+            images.append([nom, 0])
+        images[-1][1] += 1
+    lignes = ["ffconcat version 1.0", *(f"file {nom}\nduration {fois / IPS:.2f}" for nom, fois in images)]
+    lignes.append(f"file {images[-1][0]}")  # sans ce rappel, ffmpeg oublie la durée de la dernière image
+    liste = dossier / "images.txt"
+    liste.write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    return liste, total
+
+
+def _assembler(commande, journal):
+    with open(journal, "w+b") as messages:
+        assemblage = subprocess.Popen(commande, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=messages)
+        try:
+            code = assemblage.wait()
+        finally:
+            if assemblage.poll() is None:
+                assemblage.kill()
+                assemblage.wait()
+        if code:
+            messages.seek(0)
+            message = (messages.read().decode("utf-8", "replace").strip().splitlines() or ["aucun message"])[-1]
+            raise ErreurVideo(f"ffmpeg a échoué : {message}")

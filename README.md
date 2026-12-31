@@ -255,7 +255,7 @@ trente. L'interface des rapports de l'analyseur prépare les données et lance c
 (`tests/fixtures/contrat-video-v1/CONTRAT.md`, copié à l'identique dans les deux dépôts).
 
 - Installation : `pip install ".[video]"` ajoute `imageio-ffmpeg`, qui contient ffmpeg. Le scan n'en a pas besoin.
-- Tout se passe sur l'ordinateur : Chromium dessine `video/page.html` réseau coupé, ffmpeg assemble les images.
+- Tout se passe sur l'ordinateur : Chromium dessine `video/page.html` réseau coupé, se ferme, puis ffmpeg assemble les images.
 - Les phrases dites sont fixes (`PHRASES` de `video/scenario.py`) ; ce qui est propre au client est seulement affiché. La voix
   s'enregistre donc une seule fois : un fichier `<clé>.wav` par phrase (48 kHz, mono, 16 bits). **Elle n'est pas dans ce
   dépôt** : c'est une donnée personnelle. Sans `--voix`, ou s'il manque une phrase (elle est nommée), la vidéo n'a que
@@ -599,7 +599,7 @@ Aucun test ne touche le réseau.
   de 30 s vient de listes d'hôtes stables entre 30 et 60 s sur 7 boutiques mesurées les 19 et 22/12.
 - **Vidéo** : trois outils sont montrés au plus, le reste est renvoyé au rapport. Un nom d'outil trop long est coupé par « … ». Si la
   commande est tuée sans pouvoir se terminer, un fichier `.<nom>.partiel.mp4` reste à côté de la vidéo ; la suivante le remplace.
-  La fabrication demande environ 700 Mo de mémoire libre ; sur un ordinateur qui en a moins, elle devient très lente.
+  La fabrication demande environ 450 Mo de mémoire libre ; sur un ordinateur qui en a moins, elle devient très lente.
   Le job Windows ne fabrique pas de vidéo (il n'a pas Chromium) : elle est éprouvée sous Linux en CI.
 - Playwright n'intercepte pas la requête qui suit un 3xx servi par une route : les boutiques factices ne simulent pas de
   redirection serveur (celle de `/password` est faite côté client) ; la détection de `/password` lit l'URL finale après
