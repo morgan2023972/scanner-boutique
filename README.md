@@ -260,6 +260,8 @@ trente. L'interface des rapports de l'analyseur prépare les données et lance c
   s'enregistre donc une seule fois : un fichier `<clé>.wav` par phrase (48 kHz, mono, 16 bits). **Elle n'est pas dans ce
   dépôt** : c'est une donnée personnelle. Sans `--voix`, ou s'il manque une phrase (elle est nommée), la vidéo n'a que
   ses sous-titres.
+- Si seul le thème n'a pas été analysé (un prospect), la vidéo dit la phrase `verifie_prospect`. Tant qu'elle n'est pas
+  enregistrée, la phrase générale `verifie_partiel` la remplace, et c'est signalé.
 - La vidéo ne dit jamais plus que le rapport : une vérification non faite est montrée « Non vérifié », une page non
   visitée est nommée, et la coche n'apparaît que s'il ne reste rien à signaler.
 - Codes : 0 vidéo écrite ; 2 vidéo impossible (données illisibles, aucune vérification aboutie, ffmpeg ou Chromium absent,

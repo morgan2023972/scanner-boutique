@@ -45,9 +45,13 @@ def executer(argv, ecrire, avertir, erreur):
             fabrication.ffmpeg()
             bande = None
             if args.voix:
+                voulues = [p["cle"] for p in plans]
                 bande, manquantes = fabrication.poser_voix(plans, args.voix)
                 if manquantes:
                     avertir("voix incomplète, sous-titres seuls. Il manque : " + ", ".join(manquantes))
+                for voulue, p in zip(voulues, plans):
+                    if p["cle"] != voulue:
+                        avertir(f"phrase {voulue} pas encore enregistrée, remplacée par {p['cle']}")
             duree, trop = fabrication.fabriquer(plans, coin, args.sortie, bande)
             secondes = f"{duree:.1f}".replace(".", ",")
             ecrire(f"{Path(args.sortie).name} : {secondes} s, {len(plans)} plans, "

@@ -5,6 +5,8 @@ import wave
 from contextlib import contextmanager
 from pathlib import Path
 
+from scanner_boutique.video import scenario
+
 ICI = Path(__file__).resolve().parent
 IPS = 25  # images par seconde
 CADENCE = 48000  # voix : 48 kHz, mono, 16 bits
@@ -38,10 +40,24 @@ def _son(fichier):
 
 
 def poser_voix(plans, dossier):
-    """(bande son, []) en calant la durée de chaque plan sur sa phrase, ou (None, phrases manquantes) : tout ou rien."""
-    sons = {p["cle"]: _son(Path(dossier) / f"{p['cle']}.wav") for p in plans}
+    """(bande son, []) en calant la durée de chaque plan sur sa phrase, ou (None, phrases manquantes) : tout ou rien.
+
+    Une phrase pas encore enregistrée peut avoir une remplaçante, seulement si la voix est alors complète."""
+    def lire(cle):
+        return _son(Path(dossier) / f"{cle}.wav")
+
+    sons = {p["cle"]: lire(p["cle"]) for p in plans}
+    remplaces = []
+    for p in plans:
+        autre = scenario.REMPLACANTES.get(p["cle"])
+        if autre and sons[p["cle"]] is None and (son := lire(autre)):
+            del sons[p["cle"]]
+            sons[autre] = son
+            remplaces.append(p)
     if manquantes := [cle for cle, son in sons.items() if son is None]:
         return None, manquantes
+    for p in remplaces:
+        scenario.remplacer(p)
     bande = bytearray()
     for p in plans:
         son = sons[p["cle"]]
