@@ -7,6 +7,8 @@ dependencies = ["playwright>=1.49"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-xdist"]
+# Vidéo du rapport client (scanner-boutique video) : ffmpeg fourni en paquet, sans installation à part. Le scan n'en a pas besoin.
+video = ["imageio-ffmpeg>=0.6"]
 
 [project.scripts]
 scanner-boutique = "scanner_boutique.cli:main"
@@ -19,6 +21,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"scanner_boutique.video" = ["*.html", "*.svg", "polices/*.woff2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
