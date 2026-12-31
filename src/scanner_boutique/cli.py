@@ -1,5 +1,6 @@
 """scanner-boutique <url> [--json] [--pays P] [--date D] [--rapport DOSSIER --client C --boutique B]
                       [--boutique-protegee] [--enregistrer F.har | --rejouer F.har]
+scanner-boutique video <donnees.json> <sortie.mp4> [--voix DOSSIER]    (voir video/commande.py)
 
 Visite la boutique dans Chromium (accueil, une collection, une fiche produit, panier vide) et relève ce qui part vers
 des tiers avant tout consentement, puis après un refus.
@@ -183,6 +184,10 @@ def _terminer(args, scan):
 
 
 def main(argv=None, preparer_contexte=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["video"]:  # vidéo du rapport client : aucune visite
+        from scanner_boutique.video import commande
+        return commande.executer(argv[1:], lambda texte: _ecrire(sys.stdout, texte), _avertir, _erreur)
     try:
         ap = parser()
         args = ap.parse_args(argv)
