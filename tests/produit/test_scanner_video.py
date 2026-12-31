@@ -35,8 +35,8 @@ PD1 = ("Le diagnostic visite la page d'accueil, une collection, une fiche produi
        "compte client ou sur d'autres pages ne sont pas couverts.")
 INTERDITS = ("conforme", "conformité", "illégal", "conseil juridique", "infraction", "amende", "sanction", "customer privacy",
              "consent mode", "événements clients", "liquid", "snippet", "code source")
-CLES_VOIX = ("ouverture", "verifie", "verifie_partiel", "nombre", "nombre_zero", "nombre_theme", "nombre_zero_theme",
-             "nombre_confirmer", "liste", "liste_un", "refus", "refus_zero", "pourquoi", "pourquoi_refus", "changer", "suite",
+CLES_VOIX = ("ouverture", "verifie", "verifie_partiel", "verifie_prospect", "nombre", "nombre_zero", "nombre_theme",
+             "nombre_zero_theme", "nombre_confirmer", "liste", "liste_un", "refus", "refus_zero", "pourquoi", "pourquoi_refus", "changer", "suite",
              "suite_zero", "portee")
 SANS_FFMPEG = importlib.util.find_spec("imageio_ffmpeg") is None and os.environ.get("GITHUB_ACTIONS") != "true"
 ffmpeg_requis = pytest.mark.skipif(SANS_FFMPEG, reason="imageio-ffmpeg absent : tests lancés en CI")
@@ -231,7 +231,7 @@ def test_service_a_identifier_encore_actif_pas_de_coche():
 
 def test_page_absente_jamais_dite_visitee():
     p = par_cle(exemple("page-absente.json"))
-    assert "Vérifié sur 3 pages" in texte(p["verifie_partiel"]) and "4 pages" not in " ".join(map(texte, p.values()))
+    assert "Vérifié sur 3 pages" in texte(p["verifie_prospect"]) and "4 pages" not in " ".join(map(texte, p.values()))
     t = texte(p["portee"])
     assert PD1 in t and t.endswith("Page non visitée cette fois : collection.")
     d = exemple(pages={"visitees": 1, "non_visitees": ["collection", "fiche produit", "panier vide"]})
@@ -250,6 +250,83 @@ def test_autre_point_a_corriger_jamais_tu():
 def test_theme_lu_en_partie():
     d = exemple(verifications={"theme": "partiel", "avant": "fait", "refus": "fait"})
     assert "Vérifié en partie" in texte(par_cle(d)["verifie_partiel"])
+
+
+# ---------- VP : phrase réservée au prospect, dont seul le thème n'a pas été analysé (31/12) ----------
+
+PROSPECT = ("J'ai visité votre boutique comme un client. Le code de votre thème n'a pas été analysé : il me faudrait votre "
+            "accord pour y accéder.")
+
+
+def prospect(**changements):
+    return exemple(verifications={"theme": "non_fait", "avant": "fait", "refus": "fait"}, **changements)
+
+
+def dite(plan):
+    return plan["dit"].replace("\u00a0", " ").replace("’", "'")
+
+
+def test_VP1_seul_le_theme_manque():
+    p = par_cle(prospect())
+    assert dite(p["verifie_prospect"]) == PROSPECT
+    assert "verifie" not in p and "verifie_partiel" not in p
+    assert texte(p["verifie_prospect"]).count("Non vérifié") == 1
+
+
+@pytest.mark.parametrize("theme, avant, refus", [
+    ("non_fait", "fait", "non_fait"), ("partiel", "fait", "fait"), ("fait", "fait", "non_fait"),
+    ("fait", "non_fait", "non_fait")])
+def test_VP2_les_autres_cas_gardent_la_phrase_generale(theme, avant, refus):
+    d = exemple(verifications={"theme": theme, "avant": avant, "refus": refus})
+    if refus == "non_fait":
+        d["apres_refus"] = None
+    if avant == "non_fait":
+        d["pages"] = None
+    p = par_cle(d)
+    assert "verifie_partiel" in p and "verifie_prospect" not in p and "verifie" not in p
+
+
+def poser(plans, sons):
+    from scanner_boutique.video import fabrication
+    return fabrication.poser_voix(plans, sons)
+
+
+def test_VP3_phrase_enregistree_elle_est_dite(tmp_path):
+    plans = les_plans(prospect())
+    bande, manquantes = poser(plans, voix(tmp_path / "voix", secondes=0.1))
+    assert bande and manquantes == [] and dite(plans[1]) == PROSPECT
+
+
+def test_VP3_phrase_pas_encore_enregistree_la_phrase_generale_la_remplace(tmp_path):
+    from scanner_boutique.video import scenario
+    plans = les_plans(prospect())
+    sons = voix(tmp_path / "voix", [c for c in CLES_VOIX if c != "verifie_prospect"], secondes=0.1)
+    bande, manquantes = poser(plans, sons)
+    assert bande and manquantes == []
+    assert dite(plans[1]) == scenario.PHRASES["verifie_partiel"]  # le sous-titre suit toujours la voix
+
+
+def test_VP4_ni_la_phrase_ni_son_remplacement(tmp_path):
+    plans = les_plans(prospect())
+    sons = voix(tmp_path / "voix", [c for c in CLES_VOIX if not c.startswith("verifie_")], secondes=0.1)
+    assert poser(plans, sons) == (None, ["verifie_prospect"])
+    assert dite(plans[1]) == PROSPECT
+
+
+def test_VP4_une_autre_phrase_manque_sous_titres_seuls(tmp_path):
+    plans = les_plans(prospect())
+    sons = voix(tmp_path / "voix", [c for c in CLES_VOIX if c not in ("verifie_prospect", "portee")], secondes=0.1)
+    assert poser(plans, sons) == (None, ["portee"])
+    assert dite(plans[1]) == PROSPECT
+
+
+@pytest.mark.navigateur
+@ffmpeg_requis
+def test_VP3_le_remplacement_est_signale(tmp_path):
+    sons = voix(tmp_path / "voix", [c for c in CLES_VOIX if c != "verifie_prospect"], secondes=0.1)
+    code, sortie, erreurs = video(ecrire(tmp_path, prospect()), "video.mp4", "--voix", sons, dossier=tmp_path)
+    assert code == 0 and "avec la voix" in sortie
+    assert "verifie_prospect" in erreurs and "sous-titres seuls" not in erreurs
 
 
 # ---------- VB : négatif ----------
