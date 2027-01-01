@@ -2,7 +2,8 @@
 
 Phase `avant_consentement` : chaque hôte tiers contacté et chaque cookie posé donne une trouvaille, classée par
 catalogue. Phase `apres_refus` : seuls les cookies reposés après « refuser, effacer, recharger » sont des trouvailles, les
-hôtes contactés sont listés pour information. `pixels` est « sans_objet » (V3.2).
+hôtes contactés sont listés pour information. Phases `apres_acceptation` et `apres_retrait` (V3.1g), présentes si la visite les
+a tentées : la première est un inventaire, sans code 1 ; la seconde se juge comme `apres_refus`. `pixels` est « sans_objet » (V3.2).
 Une phase réunit les quatre pages ; `pages` dit, pour un hôte, où il a été contacté et, pour un cookie, où il est apparu.
 Tri : trouvailles par (type, hôte ou nom, domaine), cookies par (nom, domaine), hôtes triés, pages dans l'ordre de la
 visite : sortie déterministe.
@@ -36,11 +37,16 @@ PAGE_NON_VISITEE = "page_non_visitee"
 # Un ajout au panier impossible ou en échec : dit, avec sa raison, sans code 1. Sans fiche produit, un autre constat le dit déjà.
 AJOUT_NON_FAIT = "ajout_non_fait"
 SANS_FICHE, FICHE_NON_VISITEE = "aucune fiche produit", "fiche produit non visitée"
-SANS_CODE_1 = {c["code"] for c in CONSTATS_SANS_PAGE.values()} | {PAGE_NON_VISITEE, AJOUT_NON_FAIT}
+# Le lien peut exister sous un nom inconnu du scanner : à vérifier, sans code 1.
+SANS_MOYEN = "aucun moyen de changer d'avis trouvé"
+CONSTAT_SANS_MOYEN = {"code": "aucun_moyen_changer_avis", "texte": SANS_MOYEN + " (à vérifier)"}
+SANS_CODE_1 = {c["code"] for c in CONSTATS_SANS_PAGE.values()} | {PAGE_NON_VISITEE, AJOUT_NON_FAIT, CONSTAT_SANS_MOYEN["code"]}
 
 FAIT, SANS_OBJET, ECHEC = "fait", "sans_objet", "echec"
 NON_VISITEE = "non visitée"
 APRES_LE_REFUS = "après le refus : "
+SCENARIOS = {"acceptation": "apres_acceptation", "retrait": "apres_retrait"}  # attribut de l'Observation -> phase
+APRES_LE_CHOIX = {"acceptation": "après l'acceptation : ", "retrait": "après le retrait : "}
 
 
 @dataclass
@@ -59,11 +65,24 @@ class Page:
 
 
 @dataclass
+class Scenario:
+    """« Accepter » ou « changer d'avis ». `raison` dit pourquoi il est impossible (vide : il a été fait)."""
+    raison: str = ""
+    vues: list = field(default_factory=list)  # [(rôle, Observation)]
+    pages_non_vues: list = field(default_factory=list)  # [(rôle, raison)]
+    clics: int = 0
+    cookies_restants: list = field(default_factory=list)  # cookies présents juste après le retrait, avant l'effacement
+    sans_moyen: bool = False  # rien ne permet de changer d'avis
+    hors_enregistrement: bool = False  # rejeu : le HAR s'arrête pendant ce scénario
+
+
+@dataclass
 class Observation:
     """Ce que le navigateur a relevé : réponse du document, requêtes du contexte, cookies, région Shopify, bandeau.
 
     `apres` est l'observation faite après « refuser, effacer, recharger » ; `echec_refus` dit pourquoi elle manque alors
     qu'un refus était visible. `acces` dit comment la boutique a été ouverte. `liens` : adresses des liens, dans l'ordre.
+    `acceptation` et `retrait` : les scénarios de la V3.1g, None si la visite ne les comprend pas.
     Sur l'accueil, `pages` décrit toute la visite (vide : l'accueil seul) et `page_du_bandeau` dit où le bandeau est apparu.
     """
     statut: int | None = 200
@@ -77,6 +96,8 @@ class Observation:
     bandeau: Bandeau = field(default_factory=Bandeau)
     apres: Observation | None = None
     echec_refus: str = ""
+    acceptation: Scenario | None = None
+    retrait: Scenario | None = None
     acces: str = ACCES_PUBLIC
     liens: list = field(default_factory=list)
     pages: list = field(default_factory=list)
@@ -231,6 +252,21 @@ def _phase_apres(vues, boutique):
     return _phase(trouvailles, _urls_par_hote(vues), shopify, autres)
 
 
+def _phase_scenario(nom, scenario, boutique):
+    """Phase d'un nouveau scénario : l'acceptation se relève comme l'arrivée, le retrait comme le refus."""
+    if scenario.raison:
+        return _impossible(scenario.raison)
+    phase = (_phase_avant if nom == "acceptation" else _phase_apres)(scenario.vues, boutique)
+    phase["clics"] = scenario.clics
+    phase["pages_non_vues"] = [{"role": role, "raison": raison} for role, raison in scenario.pages_non_vues]
+    if nom == "retrait":
+        restants, _, _ = _classer_cookies({(c["name"], c["domain"]): ACCUEIL for c in scenario.cookies_restants}, boutique)
+        phase["cookies_restants"] = sorted(
+            ({cle: t[cle] for cle in ("nom", "domaine", "traceur")} for t in restants if t["categorie"] == "tiers"),
+            key=lambda c: (c["nom"], c["domaine"]))
+    return phase
+
+
 def _impossible(raison):
     return {"statut": "impossible", "raison": raison, "trouvailles": [], "hotes_contactes": []}
 
@@ -277,7 +313,10 @@ def _page_visitee(page, pages, vues):
     return donnees
 
 
-def _cadre(url, pays, date, acces, plateforme, region, bandeau, constats, avant, apres, erreurs, pages=(), vues=None):
+def _cadre(url, pays, date, acces, plateforme, region, bandeau, constats, avant, apres, erreurs, pages=(), vues=None,
+           scenarios=None):
+    scenarios = scenarios or {}
+    fautes = scenarios.get("apres_retrait", {"trouvailles": []})["trouvailles"]
     return {
         "url": url,
         "pays": pays,
@@ -288,12 +327,13 @@ def _cadre(url, pays, date, acces, plateforme, region, bandeau, constats, avant,
         "pages_visitees": [_page_visitee(p, pages, vues or {}) for p in pages],
         "bandeau": bandeau,
         "constats": constats,
-        "phases": {"avant_consentement": avant, "apres_refus": apres},
+        "phases": {"avant_consentement": avant, "apres_refus": apres, **scenarios},
         "pixels": {"statut": "sans_objet", "raison": "prévu en V3.2", "liste": []},
         "resume": {"avant_consentement": _compter(avant), "apres_refus": _compter(apres),
+                   **{nom: _compter(phase) for nom, phase in scenarios.items()},
                    "par_page": _compter_par_page(pages, vues or {})},
         "erreurs": erreurs,
-        "code_sortie": code_sortie(avant["trouvailles"] + apres["trouvailles"], erreurs, constats),
+        "code_sortie": code_sortie(avant["trouvailles"] + apres["trouvailles"] + fautes, erreurs, constats),
     }
 
 
@@ -347,8 +387,25 @@ def construire_scan(url, pays, date, observation):
                 and any(t["categorie"] == "tiers" for t in avant["trouvailles"]):
             constats.append(dict(CONSTAT_SANS_BANDEAU_PAYS))
     vues = {"avant_consentement": (avant, dict(vues_avant)), "apres_refus": (apres, dict(vues_apres))}
+    scenarios = {}
+    for nom, cle in SCENARIOS.items():
+        scenario = getattr(observation, nom)
+        if scenario is None:
+            continue
+        scenarios[cle] = _phase_scenario(nom, scenario, boutique)
+        vues[cle] = scenarios[cle], {} if scenario.raison else dict(scenario.vues)
+        if scenario.hors_enregistrement and not erreurs:
+            erreurs.append(f"visite incomplète : {APRES_LE_CHOIX[nom]}{scenario.raison}")
+        if scenario.sans_moyen:
+            constats.append(dict(CONSTAT_SANS_MOYEN))
     return _cadre(url, pays, date, observation.acces, "shopify" if observation.shopify else "inconnue", region, releve,
-                  constats, avant, apres, erreurs, pages, vues)
+                  constats, avant, apres, erreurs, pages, vues, scenarios)
+
+
+def raison_sans_choix(observation, pays):
+    """Pourquoi aucun choix ne peut être fait sur le bandeau (région, enregistrement arrêté, pas de bandeau), ou «  »."""
+    return (ecart_region(pays, observation.region) or _visite_incomplete(observation.pages)
+            or ("" if observation.bandeau.detecte else SANS_BANDEAU))
 
 
 def _constat_non_visitee(page):

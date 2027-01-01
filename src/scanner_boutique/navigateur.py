@@ -3,12 +3,16 @@
 Une seule visite de quatre pages (accueil, collection, fiche produit, panier), aucune nouvelle tentative, aucun
 contournement (agent utilisateur d'origine, pas de captcha). Chaque page s'ouvre par son adresse, dans le même onglet ; si
 l'accueil échoue, la visite s'arrête ; une autre page en échec est dite, et la visite continue sans elle.
-Les seuls clics sont celui du refus et celui de l'ajout au panier, à la fin de la fiche produit (ajout.py) ; jamais le paiement.
+Les seuls clics sont ceux du choix (refus, acceptation, réouverture des réglages) et celui de l'ajout au panier, à la fin de la
+fiche produit (ajout.py) ; jamais le paiement.
 On attend `domcontentloaded` (l'événement `load` peut ne jamais arriver : flux ouverts), puis une observation de durée
 fixe. Les requêtes sont captées au niveau du contexte (pages, iframes, bacs à sable des pixels), les cookies aussi.
 Si un bandeau offre un refus visible, protocole « refuser, effacer, recharger », une fois les quatre pages vues : la page
 du bandeau est rouverte le temps du clic (rien n'y est relevé), tous les cookies sont effacés sauf ceux du choix, puis les
 quatre pages sont revues.
+Puis, si `accepter`, dans un navigateur neuf (ni cookie, ni stockage, ni cache) : « accepter », les quatre pages ; « changer
+d'avis » par ce qu'un visiteur voit sur l'accueil, refus, effacement sauf le choix, les quatre pages. Rien n'y est ajouté au
+panier, et leur échec ne change rien aux phases d'avant.
 Boutique protégée de l'utilisateur (`mot_de_passe` fourni) : la page de mot de passe est remplie dans un contexte à part,
 jamais enregistré ; la visite repart dans un contexte neuf qui ne reçoit que le cookie d'accès.
 Toute impossibilité d'accès devient une ErreurAcces dont le message est celui du scan.
@@ -19,8 +23,8 @@ from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 
 from scanner_boutique import ajout, catalogue, classement, rejeu, temps
-from scanner_boutique.bandeau import chercher
-from scanner_boutique.classement import Observation, Page
+from scanner_boutique.bandeau import chercher, chercher_acceptation, chercher_reglages
+from scanner_boutique.classement import Observation, Page, Scenario
 from scanner_boutique.pages import ACCUEIL, AJOUT, ETAPES, PRODUIT, ROLES, choisir, duree_ajout, durees, est_paiement, hote
 
 DELAI_CLIC = 5.0  # secondes pour que le clic de refus aboutisse
@@ -34,6 +38,11 @@ CHOIX_PERDU = "choix non conservé après effacement (bandeau réaffiché)"
 RECHARGEMENT = "échec du rechargement après refus"
 REOUVERTURE = "échec de la réouverture de la page du bandeau"
 BANDEAU_PERDU = "le bandeau n'est pas revenu quand sa page a été rouverte pour refuser"
+ACCEPTATION_ABSENTE = "bouton d'acceptation non reconnu avec certitude"
+CLIC_ACCEPTATION = "le clic sur l'acceptation a échoué"
+ACCORD_PERDU = "choix non conservé après l'acceptation (bandeau réaffiché)"
+CLIC_REGLAGES = "le clic qui rouvre les réglages a échoué"
+SANS_REFUS_GLOBAL = "refus global absent des réglages"
 
 MOT_DE_PASSE_REFUSE = "mot de passe refusé par la boutique"
 FORMULAIRE_ABSENT = "formulaire de mot de passe introuvable"
@@ -85,13 +94,14 @@ class _SansObjet(Exception):
 
 def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", attente_bandeau=5.0, enregistrer=None,
              rejouer=None, mot_de_passe=None, diagnostic=None, imposees=None, observation_courte=None, avertir=None,
-             ajouter=False):
+             ajouter=False, accepter=False):
     """Visite `url` ; durées en secondes ; `preparer_contexte(context)` sert aux tests.
 
     `enregistrer` : chemin du HAR à écrire ; `rejouer` : Rejeu à la place du réseau.
     `imposees` : {rôle: adresse} des pages choisies par l'utilisateur. `observation_courte` : durée pour la collection et
     le panier (défaut : la moitié). `avertir` : fonction qui reçoit un message sans effet sur le résultat.
     `ajouter` : ajoute un article au panier, avant le choix puis après le refus ; au rejeu, c'est la visite qui en décide.
+    `accepter` : ajoute « accepter » et « changer d'avis », dans un navigateur neuf ; au rejeu, de même.
     `diagnostic` : fonction qui reçoit les compteurs du rejeu, même s'il échoue.
     `mot_de_passe` : seulement pour la boutique de développement de l'utilisateur ; utilisé si `url` mène à /password.
     """
@@ -118,26 +128,47 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                     return contexte
 
                 def visiter(cookies_acces=()):
-                    brut = rejeu.brouillon(enregistrer) if enregistrer else None
-                    contexte = ouvrir(**({"record_har_path": brut, "record_har_content": "embed"}
-                                         if enregistrer else {}))
-                    if cookies_acces:
-                        contexte.add_cookies(cookies_acces)
-                    visite = _Visite(contexte, delai, durees(duree_observation, observation_courte), rejouer,
-                                     mot_de_passe is not None,
-                                     classement.ACCES_MOT_DE_PASSE if cookies_acces else classement.ACCES_PUBLIC,
-                                     rejouer.ajout if rejouer else ajouter)
-                    try:
-                        return visite.faire(url, pays, attente_bandeau, imposees or {})
-                    finally:
+                    def commencer(chemin_har):
+                        contexte = ouvrir(**({"record_har_path": chemin_har, "record_har_content": "embed"}
+                                             if enregistrer else {}))
+                        if cookies_acces:
+                            contexte.add_cookies(cookies_acces)
+                        return _Visite(contexte, delai, durees(duree_observation, observation_courte), rejouer,
+                                       mot_de_passe is not None,
+                                       classement.ACCES_MOT_DE_PASSE if cookies_acces else classement.ACCES_PUBLIC,
+                                       rejouer.ajout if rejouer else ajouter)
+
+                    def finir(visite):
                         if diagnostic is not None and rejouer:
                             diagnostic(visite.rejeu.diagnostic())
                         if rejouer:
                             visite.rejeu.fermer()
-                        contexte.close()  # c'est la fermeture du contexte qui écrit le HAR
+                        visite.contexte.close()  # c'est la fermeture du contexte qui écrit le HAR
+
+                    brut = rejeu.brouillon(enregistrer) if enregistrer else None
+                    avec_acceptation, suite = rejouer.acceptation if rejouer else accepter, None
+                    visite = commencer(brut)
+                    try:
+                        try:
+                            observation = visite.faire(url, pays, attente_bandeau, imposees or {})
+                        finally:
+                            finir(visite)
+                        if avec_acceptation and not classement.verifier_acces(observation):
+                            raison = classement.raison_sans_choix(observation, pays)
+                            observation.acceptation, observation.retrait = Scenario(raison), Scenario(raison)
+                            if not raison:
+                                neuve = commencer(rejeu.brouillon_suite(enregistrer) if enregistrer else None)
+                                suite = rejeu.brouillon_suite(enregistrer) if enregistrer else None
+                                neuve.ouvertures = visite.ouvertures
+                                try:
+                                    neuve.accepter_puis_retirer(observation, attente_bandeau)
+                                finally:
+                                    finir(neuve)
+                        return observation
+                    finally:
                         if enregistrer:
                             rejeu.completer(brut, url, visite.rechargement, cookies_acces, visite.ouvertures, visite.choix,
-                                            visite.ajouter)
+                                            visite.ajouter, avec_acceptation, suite)
                             rejeu.publier(brut, enregistrer)
                             poids = Path(enregistrer).stat().st_size
                             if poids > rejeu.POIDS_MAX and avertir is not None:
@@ -420,10 +451,7 @@ class _Visite:
             self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)
             # Page vide avant d'effacer : un script de la page quittée ne peut plus reposer de cookie.
             self._quitter()
-            choix = [c for c in self.contexte.cookies() if c["name"] in classement.cookies_gardes(self.acces)]
-            self.contexte.clear_cookies()
-            if choix:
-                self.contexte.add_cookies(choix)
+            self._garder_le_choix()
             self.rechargement = datetime.now(timezone.utc)
             if self.rejouer:
                 self.rejouer.recharger()
@@ -506,3 +534,93 @@ class _Visite:
                 page.echouer(classement.APRES_LE_REFUS + str(e))
             page.hors_enregistrement = isinstance(e, HorsEnregistrement)
         return not page.hors_enregistrement
+
+    # ---------- accepter, puis changer d'avis (navigateur neuf) ----------
+
+    def accepter_puis_retirer(self, observation, attente_bandeau):
+        """Remplit `acceptation` et `retrait`. Un échec n'est dit que dans ces deux scénarios."""
+        accepte, retrait = observation.acceptation, observation.retrait
+        role = observation.page_du_bandeau
+        accueil = urldefrag(observation.url_finale).url
+        adresse = accueil if role == ACCUEIL else next(p.adresse for p in observation.pages if p.role == role)
+        pages = [(p.role, accueil if p.role == ACCUEIL else p.adresse) for p in observation.pages
+                 if p.role == ACCUEIL or (p.role != AJOUT and p.avant is not None)]
+        self._tenter(accepte, lambda: self._accepter(accepte, role, adresse, pages, attente_bandeau))
+        if accepte.raison:
+            retrait.raison = accepte.raison
+            return
+        self._tenter(retrait, lambda: self._retirer(retrait, accueil, pages, attente_bandeau))
+
+    def _tenter(self, scenario, faire):
+        try:
+            faire()
+        except (ErreurAcces, self.Erreur) as e:
+            scenario.raison = str(e).splitlines()[0]
+            scenario.hors_enregistrement = isinstance(e, HorsEnregistrement)
+
+    def _cliquer_sur(self, element, echec):
+        try:
+            element.click(timeout=DELAI_CLIC * 1000)
+        except self.Erreur:
+            raise ErreurAcces(echec) from None
+
+    def _accepter(self, scenario, role, adresse, pages, attente_bandeau):
+        self._ouvrir("accepter", role, adresse)
+        chercher_acceptation(self.page, self.duree + attente_bandeau, self.Erreur)
+        self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)  # la CMP finit de s'installer
+        bouton = chercher_acceptation(self.page, attente_bandeau, self.Erreur)
+        if bouton is None:
+            raise ErreurAcces(ACCEPTATION_ABSENTE)
+        self._cliquer_sur(bouton, CLIC_ACCEPTATION)
+        scenario.clics = 1
+        self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)
+        self._parcourir(scenario, "accepte", pages, ACCORD_PERDU,
+                        lambda: chercher_acceptation(self.page, 0, self.Erreur) is not None)
+
+    def _retirer(self, scenario, accueil, pages, attente_bandeau):
+        """Rouvre les réglages comme le ferait un visiteur, refuse, note les cookies qui restent, efface, revoit les pages."""
+        self._ouvrir("retirer", ACCUEIL, accueil)
+        self.page.wait_for_timeout(self.duree * 1000)
+        reglages = chercher_reglages(self.page, attente_bandeau, self.Erreur)
+        if reglages is None:
+            scenario.sans_moyen = True
+            raise ErreurAcces(classement.SANS_MOYEN)
+        self._cliquer_sur(reglages, CLIC_REGLAGES)
+        refus = chercher(self.page, self.duree + attente_bandeau, self.Erreur)[1]
+        if refus is None:
+            raise ErreurAcces(SANS_REFUS_GLOBAL)
+        self._cliquer_sur(refus, CLIC_IMPOSSIBLE)
+        scenario.clics = 2
+        self.page.wait_for_timeout(min(PAUSE_APRES_CLIC, self.duree) * 1000)
+        self._quitter()
+        scenario.cookies_restants = self._garder_le_choix()
+        self._parcourir(scenario, "retire", pages, CHOIX_PERDU,
+                        lambda: chercher(self.page, 0, self.Erreur)[0].refus_premier_niveau)
+
+    def _garder_le_choix(self):
+        """Efface tous les cookies sauf ceux du choix et de l'accès. Retourne ceux qui étaient là."""
+        cookies = self.contexte.cookies()
+        choix = [c for c in cookies if c["name"] in classement.cookies_gardes(self.acces)]
+        self.contexte.clear_cookies()
+        if choix:
+            self.contexte.add_cookies(choix)
+        return cookies
+
+    def _parcourir(self, scenario, moment, pages, oubli, bandeau_revenu):
+        """Revoit les pages. Une page en échec est dite ; sans l'accueil, ou si le bandeau revient, le scénario est impossible."""
+        for role, adresse in pages:
+            try:
+                vue = self._observer(moment, role, adresse)
+                self._juger(vue)
+                revenu = bandeau_revenu()
+            except HorsEnregistrement:
+                raise
+            except (ErreurAcces, self.Erreur) as e:
+                if role == ACCUEIL:
+                    raise
+                scenario.pages_non_vues.append((role, str(e).splitlines()[0]))
+                continue
+            if revenu:
+                raise ErreurAcces(oubli)
+            scenario.vues.append((role, vue))
+        self._quitter()  # les derniers cookies de la dernière page lui sont encore attribués

@@ -2,7 +2,7 @@
 
 Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** quatre
 pages d'une boutique (accueil, collection, fiche produit, panier avec un article) dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
-**bandeau** (natif de Shopify compris), puis phase **après refus**. Sortie texte et JSON, écriture dans un dossier de
+**bandeau** (natif de Shopify compris), phase **après refus**, puis, dans un navigateur neuf, **après acceptation** et **après retrait** (le visiteur change d'avis). Sortie texte et JSON, écriture dans un dossier de
 rapport commun avec l'analyseur, enregistrement et rejeu hors ligne d'une visite. L'inventaire des pixels Shopify arrive
 en V3.2.
 
@@ -11,7 +11,7 @@ en V3.2.
 ```
 scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation S]
                        [--observation-courte S] [--page-collection URL] [--page-produit URL]
-                       [--sans-ajout] [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
+                       [--sans-ajout] [--sans-acceptation] [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
                        [--boutique-protegee] [--enregistrer FICHIER.har | --rejouer FICHIER.har]
 ```
 
@@ -23,7 +23,8 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
 - On attend `domcontentloaded`, jamais `load` (qui peut ne jamais arriver : flux ouverts). `--delai` (45 s par défaut)
   borne l'attente du document ; `--observation` (30 s par défaut) fixe l'observation qui suit sur l'accueil et la
   fiche produit ; `--observation-courte` (par défaut la moitié, soit 15 s) celle de la collection, de l'ajout au
-  panier et du panier. Les tests les réduisent. Une visite avec refus dure environ 4 min.
+  panier et du panier. Les tests les réduisent. Une visite avec refus dure environ 4 min ; avec
+  « accepter » et « changer d'avis », 8 à 9 min (estimation).
 - Les requêtes et les cookies sont captés au niveau du **contexte** du navigateur : iframes et bacs à sable des pixels
   Shopify compris. Un traceur est aussi nommé **par son nom de cookie**, même sans requête vers l'éditeur.
 - Un hôte est « de la boutique » s'il est l'hôte saisi (sans `www.`), l'hôte final, ou l'un de leurs sous-domaines.
@@ -37,7 +38,7 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
 ### Les quatre pages
 
 Accueil, collection, fiche produit, panier : toujours dans cet ordre, dans le même onglet, chacune ouverte par son adresse. Les
-seuls clics sont celui du refus et celui de l'ajout au panier.
+seuls clics sont ceux du choix sur le bandeau (refuser, accepter, rouvrir les réglages) et celui de l'ajout au panier.
 
 - La collection et la fiche sont les premiers liens `/collections/<nom>` et `/products/<nom>` du document, sur le domaine de la
   boutique (avec ou sans `www.`, préfixe de langue et `/collections/<nom>/products/<nom>` admis), sans leur partie « ?… ». La
@@ -83,6 +84,29 @@ revues dans le même ordre, avec les mêmes durées. Un cookie de traceur **repo
 encore contactés sont listés pour information, sans code 1. Si le bandeau revient avec son refus, sur n'importe quelle page, la boutique a oublié
 le choix (cookie d'une CMP inconnue, effacé avec le reste) : la phase est `impossible`, code 2, jamais une accusation.
 
+### Accepter, puis changer d'avis
+
+Une fois le refus fini, et si un bandeau a été vu, la visite reprend dans un navigateur neuf : ni cookie, ni stockage, ni cache des
+phases d'avant (seul l'accès à une boutique protégée est gardé). Rien n'y est ajouté au panier.
+
+1. **Accepter** : la page du bandeau est ouverte, un clic sur son bouton d'acceptation, puis les quatre pages sont revues. La phase
+   `apres_acceptation` est un inventaire des outils que le bandeau retenait : elle ne donne jamais le code 1.
+2. **Changer d'avis** : sur l'accueil, un clic sur ce qui rouvre les réglages des cookies, puis un clic sur le refus. Les cookies de
+   traceurs encore présents sont notés dans `cookies_restants`, pour information. Tous les cookies sont ensuite effacés sauf ceux du
+   choix, et les quatre pages sont revues : un cookie de traceur reposé est une trouvaille de `apres_retrait` (code 1).
+
+- Le scanner n'utilise que ce qu'un visiteur voit, jamais une fonction cachée de la boutique. Le lien est reconnu à un identifiant
+  documenté (OneTrust, Pandectes) ou à son texte entier (« Gérer mes cookies », « Cookie preferences »… : `LIBELLES_REGLAGES` de
+  `catalogue.py`). Un lien qui mène à une autre page, comme une politique de cookies, ne compte pas.
+- Un bouton « Accepter » seul, sans bandeau connu ni refus affiché, n'est pas cliqué : il peut porter sur l'âge ou sur des conditions.
+  « Tout accepter » ou « Accepter les cookies » suffisent.
+- Une phase qui n'a pas pu être faite est `impossible` avec sa raison, sans code 1 ni 2, et les phases d'avant sont gardées : aucun
+  bandeau, bouton d'acceptation non reconnu, clic en échec, choix non conservé, « refus global absent des réglages » (aucune case n'est
+  décochée). Si rien ne permet de changer d'avis, le constat `aucun_moyen_changer_avis` le dit, « à vérifier », sans code 1.
+  Sans acceptation, le retrait est impossible pour la même raison.
+- `--sans-acceptation` : la visite s'arrête après le refus, comme avant la V3.1g. Au rejeu, c'est la visite enregistrée qui en décide ;
+  un enregistrement interrompu pendant l'un de ces scénarios donne le code 2.
+
 ### Sa boutique de développement, protégée par mot de passe
 
 Shopify impose un mot de passe aux boutiques de développement. `--boutique-protegee` permet de visiter **la sienne**.
@@ -111,7 +135,7 @@ Remove-Item Env:SCANNER_MOT_DE_PASSE
 
 ### Enregistrer et rejouer
 
-`--enregistrer visite.har` écrit la visite complète (les quatre pages, avant puis après le refus) dans un seul fichier, sans
+`--enregistrer visite.har` écrit la visite complète (les quatre scénarios) dans un seul fichier, sans
 jamais écraser un fichier.
 `--rejouer visite.har` la rejoue **hors ligne**, sans adresse à donner (elle est dans le fichier) : chaque requête reçoit la
 réponse enregistrée, une requête absente du fichier est abandonnée, et Chromium est lancé sans résolution de nom ni
@@ -147,7 +171,7 @@ absentes…), au total puis page par page (`par_page` : par type de requête, ce
 l'enregistrement contient et que le rejeu n'a jamais demandé), sans adresse ni contenu : ils se partagent sans montrer la
 visite.
 
-Pendant l'enregistrement, le fichier s'appelle `visite.har.partiel` ; il prend son nom une fois complet et masqué. Un
+Pendant l'enregistrement, le fichier s'appelle `visite.har.partiel` ; il prend son nom une fois complet et masqué. Un fichier
 `.partiel` qui reste vient d'un arrêt brutal : **il n'est pas masqué, le supprimer.** Les dates d'expiration des cookies
 sont décalées, pour qu'une vieille visite se rejoue comme au premier jour. Fichier absent, illisible ou qui n'est pas un
 HAR : code 2, sans navigateur. **Un HAR contient les cookies et
@@ -158,7 +182,7 @@ le contenu de la visite : le garder dans un endroit privé.**
 | Code | Sens |
 |---|---|
 | 0 | rien à signaler |
-| 1 | au moins une trouvaille de catégorie `tiers`, dans l'une des deux phases, ou un constat (hors page sans objet ou non visitée) |
+| 1 | au moins une trouvaille de catégorie `tiers` avant consentement, après refus ou après retrait, ou un constat (hors page sans objet ou non visitée) |
 | 2 | analyse impossible ou incomplète ; il prime sur 1 : URL invalide, boutique injoignable, délai dépassé, accès refusé par la boutique (401, 403, 429 ou page de défi anti-robot, sans nouvelle tentative), boutique protégée (`/password`) ou mot de passe inutilisable, rapport ou HAR inutilisable, page imposée d'un autre domaine, région mesurée hors du pays déclaré, visite enregistrée incomplète, clic de refus ou rechargement en échec, bandeau absent à la réouverture, choix non conservé. Dans les six derniers cas, les trouvailles d'avant consentement restent affichées |
 
 ### scan.json (V3.1d)
@@ -239,7 +263,11 @@ le contenu de la visite : le garder dans un endroit privé.**
 - `acces` : `public`, `mot_de_passe` (voir plus haut), ou `null` si la boutique n'a pas pu être visitée.
 - `bandeau.type` : `shopify_natif`, `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
   `Shopify.customerPrivacy.shouldShowBanner()`, `null` si elle n'est pas disponible.
-- `constats` : `aucune_collection`, `aucun_produit`, `page_non_visitee` et `ajout_non_fait` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
+- `apres_acceptation` et `apres_retrait` suivent dans `phases` si la visite comprend ces scénarios, avec la même forme, plus : `clics`
+  (nombre de clics pour faire ce choix), `pages_non_vues` (`role` et `raison` d'une page en échec dans ce scénario seulement ;
+  `pages_visitees` n'en change pas) et, pour le retrait, `cookies_restants` (`nom`, `domaine`, `traceur`). `resume` et `par_page` gagnent
+  les deux mêmes clés.
+- `constats` : `aucune_collection`, `aucun_produit`, `page_non_visitee`, `ajout_non_fait` et `aucun_moyen_changer_avis` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
   demande pas de bandeau, aucun n'est affiché, et des tiers se chargent), chacun `{"code": ..., "texte": ...}`.
 - `resume` : `traceurs_reconnus` compte les traceurs distincts nommés par le catalogue (Meta Pixel vu par un cookie et une
   requête = 1) ; `tiers_a_identifier` compte les trouvailles sans nom. `par_page` donne le même compte page par page. Une phase
@@ -321,9 +349,9 @@ Pages officielles de l'éditeur lues le 23/12/2026 avec `scripts/lire_page.py`, 
 | Hotjar | non publique (compte requis) | sans objet | rien : voir « sans confirmation » |
 | Shopify (statistiques) | https://www.shopify.com/legal/cookies | 2026-12-14 | cookies `_shopify_analytics`, `_shop_app_analytics` (catégorie « analytics ») |
 | Shopify (marketing) | https://www.shopify.com/legal/cookies | 2026-12-14 | cookie `_shopify_marketing` (catégorie « marketing ») |
-| OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn ; https://my.onetrust.com/articles/en_US/Knowledge/UUID-2dc719a8-4be5-8d16-1dc8-c7b4147b88e0 ; https://developer.onetrust.com/onetrust/docs/common-custom-css | aucune ; aucune ; 2025-12-15 | `cdn.cookielaw.org`, `*onetrust.com` ; cookies `OptanonConsent`, `OptanonAlertBoxClosed` ; bandeau `onetrust-banner-sdk` |
+| OneTrust | https://developer.onetrust.com/onetrust/docs/content-security-policy-cdn ; https://my.onetrust.com/articles/en_US/Knowledge/UUID-2dc719a8-4be5-8d16-1dc8-c7b4147b88e0 ; https://developer.onetrust.com/onetrust/docs/common-custom-css | aucune ; aucune ; 2025-12-15 | `cdn.cookielaw.org`, `*onetrust.com` ; cookies `OptanonConsent`, `OptanonAlertBoxClosed` ; bandeau `onetrust-banner-sdk` ; V3.1g : bouton flottant des réglages `ot-sdk-btn-floating` (troisième page) |
 | Cookiebot | https://support.cookiebot.com/hc/en-us/articles/360018907220-What-is-Content-Security-Protocol ; https://support.cookiebot.com/hc/en-us/articles/360003782654-Logging-and-demonstration-of-user-consents ; https://support.cookiebot.com/hc/en-us/articles/360003922714-Overriding-styles-for-the-cookie-banner-with-an-external-stylesheet | non lue ; 2023-03-08 ; 2025-03-14 | `consent.cookiebot.com`, `consentcdn.cookiebot.com` ; cookie `CookieConsent` ; bandeau `CybotCookiebotDialog` |
-| Pandectes | https://help.pandectes.io/en/article/logging-and-demonstration-of-user-consents-1s3wdys/ ; https://help.pandectes.io/en/article/custom-styling-with-css-legacy-banner-1qt8dtl/ | 15/10/2025 ; 05/10/2026 | cookie `_pandectes_gdpr` ; bandeau `pandectes-banner` (« Legacy Banner ») |
+| Pandectes | https://help.pandectes.io/en/article/logging-and-demonstration-of-user-consents-1s3wdys/ ; https://help.pandectes.io/en/article/custom-styling-with-css-legacy-banner-1qt8dtl/ ; https://help.pandectes.io/en/article/how-to-re-open-the-banner-with-menu-link-1pp5oaj | 15/10/2025 ; 05/10/2026 ; 05/10/2026 | cookie `_pandectes_gdpr` ; bandeau `pandectes-banner` (« Legacy Banner ») ; V3.1g : lien de réouverture `#reopenBanner` |
 | Bandeau natif Shopify | aucune page officielle ne donne ces ids : relevé du 27/12/2026 sur une boutique de développement | 27/12/2026 | bandeau `shopify-pc__banner` ; boutons `shopify-pc__banner__btn-decline`, `shopify-pc__banner__btn-accept` |
 | Didomi | https://developers.didomi.io/cmp/web-sdk/getting-started | aucune | `sdk.privacy-center.org`, `api.privacy-center.org` |
 | Usercentrics | https://support.usercentrics.com/hc/en-us/articles/17328859437852-Which-Usercentrics-domains-do-I-need-to-define-if-I-use-Content-Security-Policy-CSP | 2026-08-11 | `app.usercentrics.eu`, `*.usercentrics.eu` |
@@ -332,6 +360,10 @@ Pages officielles de l'éditeur lues le 23/12/2026 avec `scripts/lire_page.py`, 
 Les pages des cookies de choix et des bandeaux (OneTrust, Cookiebot, Pandectes) ont été lues le 23/12/2026 par un outil de
 lecture web et non par `scripts/lire_page.py`, ces hôtes n'étant pas joignables depuis l'environnement de codage : à relire
 avec `lire_page.py`. `shouldShowBanner()` et `getRegion()` : https://shopify.dev/docs/api/customer-privacy.
+
+**Sources de la V3.1g (01/01/2027).** Les deux pages sur la réouverture du bandeau ont été lues par un outil de lecture web **qui résume**, le
+réseau de l'environnement de codage refusant ces hôtes : à relire avec `lire_page.py`. Cookiebot et Shopify ne donnent aucun identifiant
+pour leur bouton de réouverture : seul son texte le fait reconnaître.
 
 **Sources de la V3.1e (30/12/2026).** Les pages de Pinterest et de Snap ont été lues avec `scripts/lire_page.py`. Celles de
 Google, de Microsoft Clarity, de Criteo et de Shopify, et la politique de cookies de Taboola, ont été lues par un outil de lecture
@@ -571,7 +603,12 @@ Aucun test ne touche le réseau.
   Un bouton fait d'un simple `div` et une racine fantôme fermée ne sont pas vus. Le bandeau de
   Didomi (sa documentation donne l'id de tout son module, pas du bandeau) et la nouvelle version de Pandectes
   (`pandectes-cmp`) sortent `inconnu`. Un refus au second niveau (« Je choisis », puis « Refuser ») n'est pas tenté.
-- **Après refus** : pas de phase « accepter ». Seuls les cookies sont effacés, pas le stockage local : un traceur qui y garde
+- **« accepter » et « changer d'avis »** : le lien pour changer d'avis est cherché sur l'accueil seulement, par une liste fermée de textes ;
+  un lien que la boutique n'affiche qu'ailleurs, ou sous un autre nom, donne un constat « à vérifier ». Un retrait qui demande de
+  décocher des cases, ou un bouton « Retirer mon consentement » sans refus ensuite, n'est pas testé. L'ajout au panier n'est pas refait après l'accord
+  ni après le retrait. L'accord donné par le scanner compte comme une vraie visite dans les statistiques de la boutique. Éprouvé sur
+  des boutiques factices seulement : le texte du lien de Shopify et sa fenêtre de préférences restent à relever sur une vraie boutique.
+- **Après refus** : seuls les cookies sont effacés, pas le stockage local : un traceur qui y garde
   son identifiant peut reposer son cookie, ce qui reste un cookie reposé. Une CMP hors liste qui garde son choix dans un
   cookie donne `impossible`. `_tracking_consent` vient du critère SD : la page Shopify des cookies ne le cite pas (elle cite
   `_shopify_cmp`).

@@ -1,0 +1,14 @@
+{
+  "url": "https://exemple.test/",
+  "routes": {
+    "https://exemple.test/": {"fichier": "page.html"},
+    "https://exemple.test/commun.js": {"fichier": "commun.js", "type": "application/javascript"},
+    "https://exemple.test/collections/soins": {"fichier": "page.html"},
+    "https://exemple.test/products/creme": {"fichier": "page.html"},
+    "https://exemple.test/cart": {"fichier": "page.html"}
+  },
+  "vides": [
+    "https://analytics.tiktok.com/i18n/pixel/events.js",
+    "https://static.klaviyo.com/fiche.js"
+  ]
+}
