@@ -15,11 +15,11 @@ def _exiger(condition, message):
         raise DonneesInvalides(message)
 
 
-def _objet(valeur, nom, cles):
+def _objet(valeur, nom, cles, facultatives=()):
     _exiger(isinstance(valeur, dict), f"{nom} : objet attendu")
     if manquantes := [c for c in cles if c not in valeur]:
         raise DonneesInvalides(f"{nom} : clé manquante {', '.join(manquantes)}")
-    if inconnues := sorted(set(valeur) - set(cles)):
+    if inconnues := sorted(set(valeur) - set(cles) - set(facultatives)):
         raise DonneesInvalides(f"{nom} : clé inconnue {', '.join(inconnues)}")
 
 
@@ -57,7 +57,8 @@ def verifier(d):
         _texte(outil["nom"], "avant.nom")
         _exiger(isinstance(outil["description"], str), "avant.description : texte attendu")
     if faits["avant"] == "fait":
-        _objet(d["pages"], "pages", ("visitees", "non_visitees"))
+        _objet(d["pages"], "pages", ("visitees", "non_visitees"), ("ajout",))
+        _exiger(d["pages"].get("ajout", True) is True, "pages.ajout : true attendu, ou clé absente")
         _nombre(d["pages"]["visitees"], "pages.visitees", 1)
         for nom in _liste(d["pages"]["non_visitees"], "pages.non_visitees"):
             _texte(nom, "pages.non_visitees")

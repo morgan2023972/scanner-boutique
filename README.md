@@ -1,7 +1,7 @@
 # scanner-boutique
 
 Outil séparé de l'analyseur de thème (`morgan2023972/analyseur-statique-theme-shopify`) : le scanner **visite** quatre
-pages d'une boutique (accueil, collection, fiche produit, panier vide) dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
+pages d'une boutique (accueil, collection, fiche produit, panier avec un article) dans Chromium piloté par Playwright et relève ce qui part vers des tiers : phase **avant consentement**,
 **bandeau** (natif de Shopify compris), puis phase **après refus**. Sortie texte et JSON, écriture dans un dossier de
 rapport commun avec l'analyseur, enregistrement et rejeu hors ligne d'une visite. L'inventaire des pixels Shopify arrive
 en V3.2.
@@ -11,7 +11,7 @@ en V3.2.
 ```
 scanner-boutique <url> [--json] [--pays P] [--date D] [--delai S] [--observation S]
                        [--observation-courte S] [--page-collection URL] [--page-produit URL]
-                       [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
+                       [--sans-ajout] [--attente-bandeau S] [--rapport DOSSIER --client C --boutique B]
                        [--boutique-protegee] [--enregistrer FICHIER.har | --rejouer FICHIER.har]
 ```
 
@@ -22,8 +22,8 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
   sont revues que si un bouton de refus a été cliqué.
 - On attend `domcontentloaded`, jamais `load` (qui peut ne jamais arriver : flux ouverts). `--delai` (45 s par défaut)
   borne l'attente du document ; `--observation` (30 s par défaut) fixe l'observation qui suit sur l'accueil et la
-  fiche produit ; `--observation-courte` (par défaut la moitié, soit 15 s) celle de la collection et du panier. Les tests
-  les réduisent. Une visite avec refus dure environ 3 min 30.
+  fiche produit ; `--observation-courte` (par défaut la moitié, soit 15 s) celle de la collection, de l'ajout au
+  panier et du panier. Les tests les réduisent. Une visite avec refus dure environ 4 min.
 - Les requêtes et les cookies sont captés au niveau du **contexte** du navigateur : iframes et bacs à sable des pixels
   Shopify compris. Un traceur est aussi nommé **par son nom de cookie**, même sans requête vers l'éditeur.
 - Un hôte est « de la boutique » s'il est l'hôte saisi (sans `www.`), l'hôte final, ou l'un de leurs sous-domaines.
@@ -36,8 +36,8 @@ Sans installation : `PYTHONPATH=src python -m scanner_boutique <url> ...` ; inst
 
 ### Les quatre pages
 
-Accueil, collection, fiche produit, panier : toujours dans cet ordre, dans le même onglet, chacune ouverte par son adresse. Le
-seul clic est celui du refus ; rien n'est ajouté au panier.
+Accueil, collection, fiche produit, panier : toujours dans cet ordre, dans le même onglet, chacune ouverte par son adresse. Les
+seuls clics sont celui du refus et celui de l'ajout au panier.
 
 - La collection et la fiche sont les premiers liens `/collections/<nom>` et `/products/<nom>` du document, sur le domaine de la
   boutique (avec ou sans `www.`, préfixe de langue et `/collections/<nom>/products/<nom>` admis), sans leur partie « ?… ». La
@@ -48,6 +48,21 @@ seul clic est celui du refus ; rien n'est ajouté au panier.
 - L'accueil qui ne se charge pas (délai, erreur HTTP, défi anti-robot) arrête la visite : code 2. Une autre page dans ce cas ne
   l'arrête pas : elle est en `echec` avec sa raison, un constat le dit (« panier non visité : accès refusé par la boutique »), et les
   autres pages, le refus et le rechargement se font sans elle. Ce constat ne donne pas le code 1. Aucune nouvelle tentative.
+
+### L'ajout au panier
+
+À la fin de la fiche produit, un seul clic sur son bouton d'ajout, puis l'observation courte, puis le panier, rempli. Après le refus,
+le panier a été vidé avec les cookies : l'ajout est refait une fois. Ce qui part au clic est relevé à l'étape `ajout`.
+
+- Le bouton est celui d'envoi du premier formulaire visible qui mène à `/cart/add`, avec l'option déjà sélectionnée. Les boutons d'achat
+  immédiat (Shop Pay, PayPal, « Acheter maintenant ») ne sont jamais cliqués, le paiement n'est jamais ouvert : si le clic y mène, la
+  page est quittée aussitôt et l'ajout est en `echec`.
+- L'ajout est `fait` seulement si la boutique répond sans erreur à la demande d'ajout. Sinon le panier est vu vide, et le constat
+  `ajout_non_fait` donne la raison, sans code 1 ni 2, sans nouvel essai. `sans_objet` : « produit épuisé ou option à choisir », « aucun
+  bouton d'ajout reconnu », pas de fiche produit. `echec` : « bouton recouvert », ajout refusé ou sans réponse.
+- Un bandeau qui recouvre le bouton n'est pas fermé et le clic n'est pas forcé ; l'ajout est quand même tenté après le refus.
+- `--sans-ajout` : aucun clic d'ajout, panier vide, comme avant la V3.1f. Au rejeu, c'est la visite enregistrée qui en décide : une
+  visite d'avant la V3.1f se rejoue sans ajout.
 
 ### Le bandeau
 
@@ -157,7 +172,9 @@ le contenu de la visite : le garder dans un endroit privé.**
     {"role": "accueil", "adresse": "https://exemple.fr/", "statut": "fait"},
     {"role": "collection", "adresse": "https://exemple.fr/collections/soins", "statut": "fait"},
     {"role": "produit", "adresse": null, "statut": "sans_objet"},
-    {"role": "panier", "adresse": "https://exemple.fr/cart", "statut": "fait"}
+    {"role": "ajout", "adresse": null, "statut": "sans_objet", "raison": "aucune fiche produit"},
+    {"role": "panier", "adresse": "https://exemple.fr/cart", "statut": "fait",
+     "rempli": {"avant_consentement": false, "apres_refus": false}}
   ],
   "bandeau": {"statut": "fait", "detecte": true, "type": "onetrust", "refus_premier_niveau": true,
               "demande_par_shopify": true, "page": "accueil"},
@@ -195,6 +212,7 @@ le contenu de la visite : le garder dans un endroit privé.**
       "collection": {"avant_consentement": {"traceurs_reconnus": 1, "tiers_a_identifier": 0},
                      "apres_refus": {"traceurs_reconnus": 0, "tiers_a_identifier": 0}},
       "produit": {"avant_consentement": null, "apres_refus": null},
+      "ajout": {"avant_consentement": null, "apres_refus": null},
       "panier": {"avant_consentement": {"traceurs_reconnus": 0, "tiers_a_identifier": 0},
                  "apres_refus": {"traceurs_reconnus": 1, "tiers_a_identifier": 0}}
     }
@@ -206,6 +224,8 @@ le contenu de la visite : le garder dans un endroit privé.**
 
 - `pages_visitees` : une entrée par page, dans l'ordre de la visite ; `statut` vaut `fait`, `sans_objet` ou `echec`, avec une `raison` en
   cas d'échec. La liste est vide si l'accueil lui-même n'a pas pu être observé. `bandeau.page` dit où le bandeau a été vu.
+  Avec l'ajout au panier, une étape `ajout` suit la fiche (même adresse), et le panier porte `"rempli"` : un article y avait-il été mis, pour
+  chaque phase (`null` si la phase n'a pas eu lieu).
 - `pages` d'une trouvaille, dans l'ordre de la visite : pour une requête, toutes les pages où l'hôte a été contacté ; pour un cookie, la
   page où il est apparu (il reste ensuite présent sur les suivantes).
 - `categorie` : `tiers` (code 1), `cmp` (gestionnaire de consentement connu) ou `bibliotheque_cdn` (bibliothèque sur un
@@ -219,7 +239,7 @@ le contenu de la visite : le garder dans un endroit privé.**
 - `acces` : `public`, `mot_de_passe` (voir plus haut), ou `null` si la boutique n'a pas pu être visitée.
 - `bandeau.type` : `shopify_natif`, `onetrust`, `pandectes`, `cookiebot` ou `inconnu` ; `demande_par_shopify` est la réponse de
   `Shopify.customerPrivacy.shouldShowBanner()`, `null` si elle n'est pas disponible.
-- `constats` : `aucune_collection`, `aucun_produit` et `page_non_visitee` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
+- `constats` : `aucune_collection`, `aucun_produit`, `page_non_visitee` et `ajout_non_fait` (sans code 1), `refus_absent_premier_niveau` (bandeau sans refus visible, à vérifier) et `aucun_bandeau_pays` (Shopify ne
   demande pas de bandeau, aucun n'est affiché, et des tiers se chargent), chacun `{"code": ..., "texte": ...}`.
 - `resume` : `traceurs_reconnus` compte les traceurs distincts nommés par le catalogue (Meta Pixel vu par un cookie et une
   requête = 1) ; `tiers_a_identifier` compte les trouvailles sans nom. `par_page` donne le même compte page par page. Une phase
@@ -592,9 +612,15 @@ Aucun test ne touche le réseau.
 - Les bibliothèques sur CDN public (`bibliotheque_cdn`) sont listées pour information : l'adresse IP du visiteur part
   quand même vers ces hôtes. Chromium tourne sans en-tête, avec son agent utilisateur d'origine : une boutique qui le
   refuse donne le code 2, sans contournement. Les WebSocket et les service workers ne sont pas observés (bloqués).
-- Le diagnostic visite la page d'accueil, une collection, une fiche produit et le panier vide, sans rien ajouter au panier ni passer
+- Le diagnostic visite la page d'accueil, une collection, une fiche produit et le panier, après y avoir ajouté un article, sans passer
+  commande. Les traceurs qui ne se déclenchent qu'au paiement, dans le compte client ou sur d'autres pages ne sont pas couverts.
+- **Ajout au panier** : Un seul produit est essayé, avec l'option déjà sélectionnée. Un thème qui n'utilise pas un formulaire `/cart/add`
+  n'est pas reconnu. Les ajouts (deux par visite) sont visibles dans les statistiques de la boutique. Un clic sans réponse à temps est dit
+  en échec, et ce qu'il a déclenché n'est pas relevé. Si l'envoi du formulaire ouvre lui-même le panier, ce qui part de cette page est
+  compté à l'étape `ajout`.
+- Sans ajout (`--sans-ajout`, ou ajout impossible) : Le diagnostic visite la page d'accueil, une collection, une fiche produit et le panier vide, sans rien ajouter au panier ni passer
   commande. Les traceurs qui ne se déclenchent qu'au paiement, après un ajout au panier, dans le compte client ou sur d'autres
-  pages ne sont pas couverts. Ce qui ne part qu'après un autre clic que le refus, ou après plus de 30 s (15 s sur la collection et le
+  pages ne sont pas couverts. Ce qui ne part qu'après un autre clic, ou après plus de 30 s (15 s sur la collection, l'ajout et le
   panier), n'est pas vu. Une seule collection et une seule fiche sont vues : un traceur propre à une autre n'apparaît pas. L'observation
   de 30 s vient de listes d'hôtes stables entre 30 et 60 s sur 7 boutiques mesurées les 19 et 22/12.
 - **Vidéo** : trois outils sont montrés au plus, le reste est renvoyé au rapport. Un nom d'outil trop long est coupé par « … ». Si la

@@ -2,7 +2,7 @@
                       [--boutique-protegee] [--enregistrer F.har | --rejouer F.har]
 scanner-boutique video <donnees.json> <sortie.mp4> [--voix DOSSIER]    (voir video/commande.py)
 
-Visite la boutique dans Chromium (accueil, une collection, une fiche produit, panier vide) et relève ce qui part vers
+Visite la boutique dans Chromium (accueil, une collection, une fiche produit, ajout au panier, panier) et relève ce qui part vers
 des tiers avant tout consentement, puis après un refus.
 Codes : 0 rien à signaler ; 1 au moins une trouvaille « tiers » ou un constat ; 2 analyse impossible ou incomplète
 (prime sur 1).
@@ -39,9 +39,11 @@ def parser():
     ap.add_argument("--observation", type=float, default=DUREE_OBSERVATION,
                     help="secondes d'observation de l'accueil et de la fiche produit, après domcontentloaded (30)")
     ap.add_argument("--observation-courte", type=float,
-                    help="secondes d'observation de la collection et du panier (défaut : moitié de --observation, soit 15)")
+                    help="secondes d'observation de la collection, de l'ajout et du panier (défaut : moitié de --observation, soit 15)")
     ap.add_argument("--page-collection", metavar="URL", help="collection à visiter (défaut : premier lien trouvé)")
     ap.add_argument("--page-produit", metavar="URL", help="fiche produit à visiter (défaut : premier lien trouvé)")
+    ap.add_argument("--sans-ajout", action="store_true",
+                    help="n'ajoute rien au panier : il est vu vide (sans effet avec --rejouer, la visite en décide)")
     ap.add_argument("--attente-bandeau", type=float, default=ATTENTE_BANDEAU,
                     help="secondes de recherche du bandeau après l'observation (5)")
     ap.add_argument("--boutique-protegee", action="store_true",
@@ -144,6 +146,8 @@ def _ligne_page(page, comptes):
     """Une ligne par page : statut, puis traceurs reconnus et tiers à identifier dans chaque phase observée."""
     texte = {"sans_objet": "sans objet", "echec": "échec"}.get(page["statut"], page["statut"])
     texte += f", {page['raison']}" if "raison" in page else ""
+    if "rempli" in page and page["statut"] == "fait":
+        texte += ", rempli" if page["rempli"]["avant_consentement"] else ", vide"
     for nom, phase in (("avant consentement", "avant_consentement"), ("après refus", "apres_refus")):
         if (compte := comptes[phase]) is not None:
             texte += f", {nom} : {compte['traceurs_reconnus']} traceur(s) et {compte['tiers_a_identifier']} tiers à identifier"
@@ -231,7 +235,7 @@ def main(argv=None, preparer_contexte=None):
         observation = navigateur.observer(args.url, args.delai, args.observation, preparer_contexte,
                                            pays=args.pays, attente_bandeau=args.attente_bandeau,
                                            enregistrer=args.enregistrer, rejouer=visite,
-                                           mot_de_passe=mot_de_passe, imposees=imposees,
+                                           mot_de_passe=mot_de_passe, imposees=imposees, ajouter=not args.sans_ajout,
                                            observation_courte=args.observation_courte, avertir=_avertir,
                                            diagnostic=_diagnostic if args.diagnostic_rejeu else None)
     except navigateur.ErreurAcces as e:

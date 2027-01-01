@@ -21,8 +21,9 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 
 from scanner_boutique import medias
+from scanner_boutique.ajout import est_envoi
 from scanner_boutique.catalogue import COOKIES_ACCES
-from scanner_boutique.pages import Choix
+from scanner_boutique.pages import AJOUT, Choix
 
 # Bloc ajouté au HAR : URL saisie, instant du rechargement, ouvertures de page, adresses choisies, cookies d'accès
 # (valeur masquée). La même clé, dans le contenu d'une réponse, dit ce qui en a été retiré.
@@ -109,11 +110,11 @@ def _alleger(har):
         contenu.pop("encoding", None)
 
 
-def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=None):
+def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=None, ajout=False):
     """Ajoute au HAR écrit par Playwright l'URL saisie et l'instant du rechargement (datetime UTC, ou None), puis l'allège.
 
     `ouvertures` : (moment, rôle, instant) de chaque page ouverte ; `choix` : adresse retenue par rôle (Choix ou None).
-    `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. En cas d'échec,
+    `ajout` : la visite comprend l'ajout au panier. `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. En cas d'échec,
     le fichier est supprimé.
     """
     chemin = Path(chemin)
@@ -124,6 +125,8 @@ def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=
             har["log"][CLE]["ouvertures"] = [{"moment": m, "role": r, "instant": i.isoformat()} for m, r, i in ouvertures]
             har["log"][CLE]["pages"] = {role: c and {"adresse": c.adresse, "supposee": c.supposee}
                                         for role, c in (choix or {}).items()}
+        if ajout:
+            har["log"][CLE]["ajout"] = True
         if cookies_acces:
             _masquer(har)
             har["log"][CLE]["cookies_acces"] = [
@@ -261,7 +264,7 @@ def lire(chemin):
         raise ErreurHar(f"HAR invalide : {chemin} n'est pas une visite enregistrée") from None
     if not entrees or not isinstance(url, str):
         raise ErreurHar(f"HAR invalide : {chemin} ne contient aucune requête")
-    return Rejeu(url, entrees, rechargement, cookies_acces, ouvertures, choix)
+    return Rejeu(url, entrees, rechargement, cookies_acces, ouvertures, choix, infos.get("ajout") is True)
 
 
 # ---------- rejeu ----------
@@ -287,7 +290,8 @@ class Rejeu:
     """Réponses rangées par phase : une par page ouverte, ou deux (avant et après le rechargement) si le HAR ne date pas
     ses ouvertures."""
 
-    def __init__(self, url, entrees, rechargement=None, cookies_acces=(), ouvertures=(), choix=None):
+    def __init__(self, url, entrees, rechargement=None, cookies_acces=(), ouvertures=(), choix=None, ajout=False):
+        self.ajout = ajout  # faux pour une visite d'avant la V3.1f : elle se rejoue sans ajout
         self.url, self.cookies_acces, self.choix = url, cookies_acces, choix or {}
         limites = [instant for _, instant in ouvertures] or ([rechargement] if rechargement else [])
         self._limites = limites
@@ -313,7 +317,7 @@ class Rejeu:
     def a_ouvert(self, moment, role):
         """Faux si l'enregistrement s'est arrêté avant le refus : sans cela, les réponses d'avant le refus passeraient pour
         celles d'après. Une page d'avant le refus qui manque se voit à l'absence de sa réponse (voir `contient`)."""
-        return moment == "avant" or not self._ouvertures or (moment, role) in self._ouvertures
+        return (moment == "avant" and role != AJOUT) or not self._ouvertures or (moment, role) in self._ouvertures
 
     def ouverture(self, moment, role):
         """Instant où cette page a été ouverte à l'enregistrement, ou None s'il n'est pas noté."""
@@ -405,7 +409,10 @@ class Rejeu:
             if requete.is_navigation_request():
                 # Le cadre doit prendre l'origine d'arrivée : la page servie y va d'elle-même, requête interceptée.
                 vers = json.dumps(reponse["vers"]).replace("<", "\\u003c")
-                route.fulfill(status=200, headers={"content-type": "text/html; charset=utf-8"},
+                entetes = {"content-type": "text/html; charset=utf-8"}
+                if est_envoi(requete) and (cookies := self._entetes(reponse).get("set-cookie")):
+                    entetes["set-cookie"] = cookies  # le panier de la boutique est posé par cette réponse-là
+                route.fulfill(status=200, headers=entetes,
                               body=f"<!doctype html><title>{escape(url)}</title><script>location.replace({vers})</script>")
                 return SERVIE
             self.sauts.append(reponse["vers"])

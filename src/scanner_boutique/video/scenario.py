@@ -57,6 +57,12 @@ LIMITE_VISITE = (
     "panier ni passer commande. Les traceurs qui ne se déclenchent qu'au paiement, après un ajout au panier, dans le "
     "compte client ou sur d'autres pages ne sont pas couverts.")
 
+# La même, après un ajout au panier réussi (AD4, V3.1f).
+LIMITE_VISITE_AJOUT = (
+    "Le diagnostic visite la page d'accueil, une collection, une fiche produit et le panier, après y avoir ajouté un "
+    "article, sans passer commande. Les traceurs qui ne se déclenchent qu'au paiement, dans le compte client ou sur "
+    "d'autres pages ne sont pas couverts.")
+
 COCHE = '<svg class="ic lagon coche" viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 7"/></svg>'
 TIRET = '<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>'
 
@@ -136,10 +142,11 @@ def _limites(d):
     if d["pages"] is None:
         return "Limites : le code du thème ne montre pas ce qui est installé ailleurs dans Shopify."
     absentes = d["pages"]["non_visitees"]
+    limite = LIMITE_VISITE_AJOUT if d["pages"].get("ajout") else LIMITE_VISITE
     if not absentes:
-        return LIMITE_VISITE
+        return limite
     debut = "Page non visitée" if len(absentes) == 1 else "Pages non visitées"
-    return f"{LIMITE_VISITE}<br>{debut} cette fois : {escape(', '.join(absentes))}."
+    return f"{limite}<br>{debut} cette fois : {escape(', '.join(absentes))}."
 
 
 def _cle_verifie(faits):
