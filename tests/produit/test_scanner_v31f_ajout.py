@@ -5,11 +5,13 @@ non prévue : `lancer()` échoue. Les tests des versions précédentes gardent l
 """
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from boutiques import RAPIDE, lancer, nb_demandes
+from hars import DEBUT, HTML, ecrire, entree, har
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -148,8 +150,8 @@ def test_AA11_sans_ajout_la_visite_d_avant():
 
 
 def test_D3_l_ajout_a_l_observation_courte():
-    from scanner_boutique.pages import durees
-    assert durees(30.0)["ajout"] == 15.0 and durees(30.0, 7.0)["ajout"] == 7.0
+    from scanner_boutique.pages import duree_ajout, durees
+    assert duree_ajout(durees(30.0)) == 15.0 and duree_ajout(durees(30.0, 7.0)) == 7.0
 
 
 @pytest.mark.parametrize("url,paiement", [
@@ -236,3 +238,24 @@ def test_AC3_visite_interrompue_avant_l_ajout(tmp_path):
     r, data = rejouer(chemin)
     assert r.code == 2 and data["erreurs"][0].startswith("visite incomplète : ajout au panier")
     assert etape(data, "panier")["statut"] == "echec"
+
+
+@navigateur
+def test_AC1_une_boutique_qui_redirige_vers_le_panier_garde_son_cookie_au_rejeu(tmp_path):
+    # Réponse habituelle de Shopify à l'envoi du formulaire : 302 vers /cart, avec le cookie du panier. Aucune boutique
+    # factice ne peut répondre par un 3xx (voir hars.py).
+    liens = '<!doctype html><a href="/collections/soins">S</a><a href="/products/creme">C</a>'
+    fiche = ('<!doctype html><form action="/cart/add" method="post"><input type="hidden" name="id" value="1">'
+             '<button name="add">Ajouter</button></form>')
+    etapes = ["accueil", "collection", "produit", "ajout", "panier"]
+    contenu = har(entree(URL, liens, HTML), entree(URL + "collections/soins", liens, HTML, secondes=10),
+                  entree(FICHE, fiche, HTML, secondes=20),
+                  entree(URL + "cart/add", "", ("location", PANIER), ("set-cookie", "cart=c1; path=/"), statut=302,
+                         methode="POST", secondes=31),
+                  entree(PANIER, "<!doctype html>Panier", HTML, secondes=32), entree(PANIER, "<!doctype html>Panier", HTML, secondes=41),
+                  rechargement=None, neutres=None)
+    contenu["log"][CLE].update(ajout=True, ouvertures=[
+        {"moment": "avant", "role": e, "instant": (DEBUT + timedelta(seconds=10 * i)).isoformat()} for i, e in enumerate(etapes)])
+    r, data = rejouer(ecrire(tmp_path / "v.har", contenu))
+    assert r.code == 0 and etape(data)["statut"] == "fait" and rempli(data) == (True, None)
+    assert data["phases"]["avant_consentement"]["cookies_shopify"] == [{"nom": "cart", "domaine": "exemple.test"}]

@@ -8,6 +8,7 @@ function charger(adresse) { var s = document.createElement("script"); s.src = ad
 
 // Ce que fait la boutique une fois l'article ajouté.
 function ajoute() {
+  document.cookie = "cart=c1; path=/";  // posé par script : un HAR de boutique factice ne garde pas les Set-Cookie
   if (!choix) charger("https://analytics.tiktok.com/i18n/pixel/events.js");
   if (!choix || cas === "repose") poser("_ttp=1");
 }
@@ -50,7 +51,7 @@ function fiche() {
     '<button type="submit" name="checkout" class="interdit">PayPal</button>' +
     '<button type="button" class="interdit">Ajouter aux favoris</button>' + bouton + "</form>" +
     '<form action="/cart/add" method="post"><input type="hidden" name="id" value="99">' +
-    '<button name="add" class="interdit">Ajouter aussi</button></form>');
+    '<button name="add" class="interdit">Ajouter aussi</button></form><div style="height:1500px"></div>');
   // Tout autre clic que celui du bouton d'ajout part vers une adresse non prévue, qui fait échouer le test.
   document.querySelectorAll(".interdit").forEach(function (b) {
     b.addEventListener("click", function () { charger("/clic-interdit"); });
