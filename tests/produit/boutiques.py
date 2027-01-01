@@ -27,8 +27,8 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript", "
          ".gif": "image/gif"}
 DATE = "2026-12-22T10:00:00"
 # Durées de test : le document a 10 s (45 s en production), l'observation dure 0,5 s (30 s en production), le bandeau est
-# cherché pendant 0,5 s après elle (5 s en production).
-RAPIDE = ["--date", DATE, "--observation", "0.5", "--delai", "10", "--attente-bandeau", "0.5"]
+# cherché pendant 0,5 s après elle (5 s en production). Sans ajout au panier : il a ses propres tests (V3.1f).
+RAPIDE = ["--date", DATE, "--observation", "0.5", "--delai", "10", "--attente-bandeau", "0.5", "--sans-ajout"]
 
 
 # Aucun lien sur l'accueil : la collection est donc /collections/all, et la fiche est trouvée sur la collection.
