@@ -187,6 +187,11 @@ class VisiteRejouee:
         if (instant := self._visite.ouverture(moment, role)):
             self._contexte.add_init_script(REGLER.replace("ECART", self._ecart(instant)))
 
+    def changer_d_etape(self, moment, role):
+        """L'ajout au panier se fait sur la page affichée : rien n'est abandonné, mais les comptes repartent de zéro."""
+        self._pages[-1].quitter([])
+        self.ouvrir_la_page(moment, role)
+
     def quitter_la_page(self):
         """Abandonne les demandes encore en file : servies plus tard, elles prendraient les réponses de la page suivante."""
         self._laissees.append(len(self._file))

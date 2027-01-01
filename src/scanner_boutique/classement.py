@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from scanner_boutique import catalogue
 from scanner_boutique.bandeau import Bandeau
-from scanner_boutique.pages import ACCUEIL, COLLECTION, LIBELLES, PANIER, PRODUIT
+from scanner_boutique.pages import ACCUEIL, AJOUT, COLLECTION, LIBELLES, PANIER, PRODUIT
 
 REFUS = "accès refusé par la boutique"
 PROTEGEE = "boutique protégée"
@@ -33,7 +33,10 @@ CONSTATS_SANS_PAGE = {
     PRODUIT: {"code": "aucun_produit", "texte": "aucune fiche produit trouvée"}}
 # Une page autre que l'accueil qui ne se charge pas : dite, sans donner le code 1 non plus.
 PAGE_NON_VISITEE = "page_non_visitee"
-SANS_CODE_1 = {c["code"] for c in CONSTATS_SANS_PAGE.values()} | {PAGE_NON_VISITEE}
+# Un ajout au panier impossible ou en échec : dit, avec sa raison, sans code 1. Sans fiche produit, un autre constat le dit déjà.
+AJOUT_NON_FAIT = "ajout_non_fait"
+SANS_FICHE, FICHE_NON_VISITEE = "aucune fiche produit", "fiche produit non visitée"
+SANS_CODE_1 = {c["code"] for c in CONSTATS_SANS_PAGE.values()} | {PAGE_NON_VISITEE, AJOUT_NON_FAIT}
 
 FAIT, SANS_OBJET, ECHEC = "fait", "sans_objet", "echec"
 NON_VISITEE = "non visitée"
@@ -262,6 +265,18 @@ def _bandeau(statut, demande, bandeau=None, raison=None, page=None):
     return donnees
 
 
+def _page_visitee(page, pages, vues):
+    """Le panier d'une visite avec ajout dit, pour chaque phase observée, si un article y avait été mis."""
+    donnees = {"role": page.role, "adresse": page.adresse, "statut": page.statut}
+    if page.raison:
+        donnees["raison"] = page.raison
+    if page.role == PANIER and any(p.role == AJOUT for p in pages):
+        donnees["rempli"] = {nom: (AJOUT in roles) if roles else None
+                             for nom, roles in ((nom, vues.get(nom, (None, ()))[1]) for nom in
+                                                ("avant_consentement", "apres_refus"))}
+    return donnees
+
+
 def _cadre(url, pays, date, acces, plateforme, region, bandeau, constats, avant, apres, erreurs, pages=(), vues=None):
     return {
         "url": url,
@@ -270,8 +285,7 @@ def _cadre(url, pays, date, acces, plateforme, region, bandeau, constats, avant,
         "acces": acces,
         "plateforme": plateforme,
         "region_mesuree": region,
-        "pages_visitees": [{"role": p.role, "adresse": p.adresse, "statut": p.statut,
-                            **({"raison": p.raison} if p.raison else {})} for p in pages],
+        "pages_visitees": [_page_visitee(p, pages, vues or {}) for p in pages],
         "bandeau": bandeau,
         "constats": constats,
         "phases": {"avant_consentement": avant, "apres_refus": apres},
@@ -301,7 +315,8 @@ def construire_scan(url, pays, date, observation):
     vues_apres = []
     avant = _phase_avant(vues_avant, boutique)
     region, demande, bandeau = observation.region or "", observation.demande_par_shopify, observation.bandeau
-    constats = [dict(CONSTATS_SANS_PAGE[p.role]) for p in pages if p.statut == SANS_OBJET]
+    constats = [dict(CONSTATS_SANS_PAGE[p.role]) for p in pages
+                if p.statut == SANS_OBJET and p.role != AJOUT]
     erreurs = []
     ecart = ecart_region(pays, region)
     if ecart:
@@ -310,7 +325,10 @@ def construire_scan(url, pays, date, observation):
     else:
         releve = _bandeau("fait", demande, bandeau, page=observation.page_du_bandeau)
         incomplete = _visite_incomplete(pages)
-        constats += [_constat_non_visitee(p) for p in pages if p.statut == ECHEC and not incomplete]
+        constats += [_constat_non_visitee(p) for p in pages if p.statut == ECHEC and p.role != AJOUT and not incomplete]
+        constats += [{"code": AJOUT_NON_FAIT, "texte": f"{LIBELLES[AJOUT]} non fait : {p.raison}"} for p in pages
+                     if p.role == AJOUT and p.statut != FAIT and p.raison not in (SANS_FICHE, FICHE_NON_VISITEE)
+                     and not incomplete]
         if observation.apres is not None:
             vues_apres = [(ACCUEIL, observation.apres)] + [(p.role, p.apres) for p in pages if p.apres]
             apres = _phase_apres(vues_apres, boutique)
@@ -325,7 +343,7 @@ def construire_scan(url, pays, date, observation):
         if bandeau.detecte and not bandeau.refus_premier_niveau:
             constats.append(dict(CONSTAT_SANS_REFUS))
         # Page en échec : le bandeau est peut-être sur cette page, qui n'a pas été vue.
-        elif not bandeau.detecte and all(p.statut != ECHEC for p in pages) and demande is False \
+        elif not bandeau.detecte and all(p.statut != ECHEC or p.role == AJOUT for p in pages) and demande is False \
                 and any(t["categorie"] == "tiers" for t in avant["trouvailles"]):
             constats.append(dict(CONSTAT_SANS_BANDEAU_PAYS))
     vues = {"avant_consentement": (avant, dict(vues_avant)), "apres_refus": (apres, dict(vues_apres))}

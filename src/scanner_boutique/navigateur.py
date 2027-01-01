@@ -1,8 +1,9 @@
 """Le seul module qui pilote Chromium (Playwright, importé à l'appel).
 
-Une seule visite de quatre pages (accueil, collection, fiche produit, panier vide), aucune nouvelle tentative, aucun
+Une seule visite de quatre pages (accueil, collection, fiche produit, panier), aucune nouvelle tentative, aucun
 contournement (agent utilisateur d'origine, pas de captcha). Chaque page s'ouvre par son adresse, dans le même onglet ; si
-l'accueil échoue, la visite s'arrête ; une autre page en échec est dite, et la visite continue sans elle. Le seul clic est celui du refus : rien n'est ajouté au panier.
+l'accueil échoue, la visite s'arrête ; une autre page en échec est dite, et la visite continue sans elle.
+Les seuls clics sont celui du refus et celui de l'ajout au panier, à la fin de la fiche produit (ajout.py) ; jamais le paiement.
 On attend `domcontentloaded` (l'événement `load` peut ne jamais arriver : flux ouverts), puis une observation de durée
 fixe. Les requêtes sont captées au niveau du contexte (pages, iframes, bacs à sable des pixels), les cookies aussi.
 Si un bandeau offre un refus visible, protocole « refuser, effacer, recharger », une fois les quatre pages vues : la page
@@ -12,17 +13,19 @@ Boutique protégée de l'utilisateur (`mot_de_passe` fourni) : la page de mot de
 jamais enregistré ; la visite repart dans un contexte neuf qui ne reçoit que le cookie d'accès.
 Toute impossibilité d'accès devient une ErreurAcces dont le message est celui du scan.
 """
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 
-from scanner_boutique import catalogue, classement, rejeu, temps
+from scanner_boutique import ajout, catalogue, classement, rejeu, temps
 from scanner_boutique.bandeau import chercher
 from scanner_boutique.classement import Observation, Page
-from scanner_boutique.pages import ACCUEIL, ROLES, choisir, durees, hote
+from scanner_boutique.pages import ACCUEIL, AJOUT, ETAPES, PRODUIT, ROLES, choisir, duree_ajout, durees, est_paiement, hote
 
 DELAI_CLIC = 5.0  # secondes pour que le clic de refus aboutisse
 PAUSE_APRES_CLIC = 3.0  # secondes laissées à la CMP pour écrire le choix (au plus la durée d'observation)
+PAS_AJOUT = 0.1  # secondes entre deux contrôles de l'adresse après l'ajout au panier
 PAUSE_ENTRE_PAGES = 0.5  # secondes sur une page vide : les dernières réponses de la page quittée arrivent
 LOCALES = {"FR": "fr-FR"}  # pays déclaré -> langue du navigateur : une CMP choisit ses libellés d'après elle
 
@@ -76,13 +79,19 @@ class HorsEnregistrement(ErreurAcces):
     """Rejeu : l'enregistrement s'est arrêté avant cette page. Ce n'est pas la boutique qui a échoué."""
 
 
+class _SansObjet(Exception):
+    """Aucun article ne peut être ajouté depuis cette fiche : ce n'est pas un échec."""
+
+
 def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", attente_bandeau=5.0, enregistrer=None,
-             rejouer=None, mot_de_passe=None, diagnostic=None, imposees=None, observation_courte=None, avertir=None):
+             rejouer=None, mot_de_passe=None, diagnostic=None, imposees=None, observation_courte=None, avertir=None,
+             ajouter=False):
     """Visite `url` ; durées en secondes ; `preparer_contexte(context)` sert aux tests.
 
     `enregistrer` : chemin du HAR à écrire ; `rejouer` : Rejeu à la place du réseau.
     `imposees` : {rôle: adresse} des pages choisies par l'utilisateur. `observation_courte` : durée pour la collection et
     le panier (défaut : la moitié). `avertir` : fonction qui reçoit un message sans effet sur le résultat.
+    `ajouter` : ajoute un article au panier, avant le choix puis après le refus ; au rejeu, c'est la visite qui en décide.
     `diagnostic` : fonction qui reçoit les compteurs du rejeu, même s'il échoue.
     `mot_de_passe` : seulement pour la boutique de développement de l'utilisateur ; utilisé si `url` mène à /password.
     """
@@ -116,7 +125,8 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                         contexte.add_cookies(cookies_acces)
                     visite = _Visite(contexte, delai, durees(duree_observation, observation_courte), rejouer,
                                      mot_de_passe is not None,
-                                     classement.ACCES_MOT_DE_PASSE if cookies_acces else classement.ACCES_PUBLIC)
+                                     classement.ACCES_MOT_DE_PASSE if cookies_acces else classement.ACCES_PUBLIC,
+                                     rejouer.ajout if rejouer else ajouter)
                     try:
                         return visite.faire(url, pays, attente_bandeau, imposees or {})
                     finally:
@@ -126,7 +136,8 @@ def observer(url, delai, duree_observation, preparer_contexte=None, *, pays="", 
                             visite.rejeu.fermer()
                         contexte.close()  # c'est la fermeture du contexte qui écrit le HAR
                         if enregistrer:
-                            rejeu.completer(brut, url, visite.rechargement, cookies_acces, visite.ouvertures, visite.choix)
+                            rejeu.completer(brut, url, visite.rechargement, cookies_acces, visite.ouvertures, visite.choix,
+                                            visite.ajouter)
                             rejeu.publier(brut, enregistrer)
                             poids = Path(enregistrer).stat().st_size
                             if poids > rejeu.POIDS_MAX and avertir is not None:
@@ -181,18 +192,21 @@ def _entrer(contexte, url, page_mot_de_passe, mot_de_passe, delai):
 
 
 class _Visite:
-    def __init__(self, contexte, delai, durees_, rejouer, abreger_mot_de_passe, acces):
+    def __init__(self, contexte, delai, durees_, rejouer, abreger_mot_de_passe, acces, ajouter=False):
         from playwright.sync_api import Error, TimeoutError
         self.Erreur, self.Delai = Error, TimeoutError
         self.contexte, self.delai, self.rejouer = contexte, delai, rejouer
         self.durees, self.duree = durees_, durees_[ACCUEIL]
         self.abreger_mot_de_passe, self.acces = abreger_mot_de_passe, acces
+        self.ajouter, self.etapes = ajouter, ETAPES if ajouter else ROLES
+        self.reponses_ajout = []  # statuts des réponses de la boutique à l'ajout en cours
         self.rechargement = None
         self.ouvertures = []  # (moment, rôle, instant) de chaque page ouverte : le rejeu range les réponses d'après elles
         self.choix = {}  # adresse retenue par rôle : le rejeu ouvre les mêmes pages
         self.derniere = None  # observation de la page affichée
         self.requetes = []
         contexte.on("request", lambda requete: self.requetes.append(requete.url))
+        contexte.on("response", self._noter_reponse)
         self.page = contexte.new_page()
         self.rejeu = temps.VisiteRejouee(contexte, self.page, rejouer) if rejouer else None
 
@@ -212,12 +226,21 @@ class _Visite:
             self._refuser(observation, attente_bandeau)
         return observation
 
+    def _noter_reponse(self, reponse):
+        if ajout.est_envoi(reponse.request):
+            self.reponses_ajout.append(reponse.status)
+
     # ---------- avant tout choix ----------
 
     def _voir_les_autres_pages(self, url, observation, attente_bandeau, imposees):
         pages, liens = observation.pages, list(observation.liens)
         hotes = {hote(url), hote(observation.url_finale)} - {""}
-        for role in ROLES[1:]:
+        for role in self.etapes[1:]:
+            if role == AJOUT:
+                if self._ajouter_avant(pages):
+                    continue
+                self._abandonner(pages, classement.NON_VISITEE)
+                return
             if self.rejouer and role in self.rejouer.choix:
                 choix = self.rejouer.choix[role]
             else:
@@ -248,9 +271,77 @@ class _Visite:
                 observation.bandeau, _ = chercher(self.page, attente_bandeau, self.Erreur)
                 observation.page_du_bandeau = role
 
-    @staticmethod
-    def _abandonner(pages, raison):
-        pages += [Page(role, None, classement.ECHEC, raison) for role in ROLES[len(pages):]]
+    def _abandonner(self, pages, raison):
+        pages += [Page(role, None, classement.ECHEC, raison) for role in self.etapes[len(pages):]]
+
+    # ---------- ajouter au panier ----------
+
+    def _ajouter_avant(self, pages):
+        """Ajoute la page « ajout » à la visite. Faux si l'enregistrement rejoué s'arrête avant elle."""
+        fiche = next(p for p in pages if p.role == PRODUIT)
+        page = Page(AJOUT, fiche.adresse)
+        pages.append(page)
+        if fiche.statut != classement.FAIT:
+            page.statut = classement.SANS_OBJET
+            page.raison = classement.SANS_FICHE if fiche.statut == classement.SANS_OBJET else classement.FICHE_NON_VISITEE
+            return True
+        try:
+            page.avant = self._ajouter("avant")
+        except _SansObjet as e:
+            page.statut, page.raison = classement.SANS_OBJET, str(e)
+        except ErreurAcces as e:
+            page.echouer(str(e))
+            page.hors_enregistrement = isinstance(e, HorsEnregistrement)
+        return not page.hors_enregistrement
+
+    def _ajouter(self, moment):
+        """Un clic sur le bouton de la fiche affichée, jamais retenté, puis l'observation de ce qu'il déclenche."""
+        try:
+            bouton, raison = ajout.chercher(self.page)
+        except self.Erreur:
+            raise ErreurAcces(ajout.CLIC_IMPOSSIBLE) from None
+        if bouton is None:
+            raise _SansObjet(raison)
+        if self.rejouer and not self.rejouer.a_ouvert(moment, AJOUT):
+            raise HorsEnregistrement("étape absente de l'enregistrement")
+        if self.derniere is not None:  # les cookies posés jusqu'ici sont ceux de la fiche
+            self.derniere.cookies += self.contexte.cookies()
+            self.derniere = None
+        self.requetes.clear()
+        self.reponses_ajout.clear()
+        self.ouvertures.append((moment, AJOUT, datetime.now(timezone.utc)))
+        if self.rejouer:
+            self.rejouer.ouvrir(moment, AJOUT)
+            self.rejeu.changer_d_etape(moment, AJOUT)
+            self.rejouer.sauts.clear()
+        try:
+            if not bouton.evaluate(ajout.DEGAGER):
+                raise ErreurAcces(ajout.RECOUVERT)
+            bouton.click(timeout=ajout.DELAI_CLIC * 1000)
+        except self.Erreur:
+            raise ErreurAcces(ajout.CLIC_IMPOSSIBLE) from None
+        self._observer_l_ajout()
+        if (raison := ajout.juger(self.reponses_ajout)):
+            raise ErreurAcces(raison)
+        sauts = self.rejouer.sauts if self.rejouer else []
+        self.derniere = Observation(url_finale=self.page.url, requetes=[*self.requetes, *sauts],
+                                    cookies=self.contexte.cookies(), acces=self.acces)
+        return self.derniere
+
+    def _observer_l_ajout(self):
+        """Attend la durée d'observation ; une page de paiement est quittée aussitôt."""
+        fin = time.monotonic() + duree_ajout(self.durees)
+        while (reste := fin - time.monotonic()) > 0:
+            self._quitter_le_paiement()
+            self.page.wait_for_timeout(min(PAS_AJOUT, reste) * 1000)
+        if self.rejeu:
+            self.rejeu.attendre_le_calme(duree_ajout(self.durees))
+        self._quitter_le_paiement()
+
+    def _quitter_le_paiement(self):
+        if est_paiement(self.page.url):
+            self._quitter()
+            raise ErreurAcces(ajout.VERS_LE_PAIEMENT)
 
     @staticmethod
     def _juger(vue):
@@ -367,9 +458,16 @@ class _Visite:
     def _revoir_les_pages(self, observation):
         """Les mêmes pages, dans le même ordre. Une page en échec est dite, les suivantes sont revues ; sans
         l'accueil, ou si l'enregistrement rejoué s'arrête là, la visite s'arrête aussi."""
-        a_revoir = [page for page in observation.pages if page.statut == classement.FAIT]
+        a_revoir = [page for page in observation.pages if page.statut == classement.FAIT
+                    or (page.role == AJOUT and page.raison == ajout.RECOUVERT)]  # le refus a pu dégager le bouton
         for rang, page in enumerate(a_revoir):
             accueil = page.role == ACCUEIL
+            if page.role == AJOUT:
+                if self._ajouter_apres(page, observation.pages):
+                    continue
+                for suivante in a_revoir[rang + 1:]:
+                    suivante.echouer(classement.APRES_LE_REFUS + classement.NON_VISITEE)
+                return
             try:
                 vue = self._observer("apres", page.role,
                                      urldefrag(observation.url_finale).url if accueil else page.adresse)
@@ -395,3 +493,16 @@ class _Visite:
                 observation.apres = vue
             else:
                 page.apres = vue
+
+    def _ajouter_apres(self, page, pages):
+        """Refait l'ajout après le refus. La raison d'un échec d'avant le choix reste. Faux si l'enregistrement s'arrête là."""
+        fiche = next(p for p in pages if p.role == PRODUIT)
+        try:
+            if fiche.apres is None:
+                raise ErreurAcces(classement.FICHE_NON_VISITEE)
+            page.apres = self._ajouter("apres")
+        except (ErreurAcces, _SansObjet) as e:
+            if page.statut == classement.FAIT:
+                page.echouer(classement.APRES_LE_REFUS + str(e))
+            page.hors_enregistrement = isinstance(e, HorsEnregistrement)
+        return not page.hors_enregistrement

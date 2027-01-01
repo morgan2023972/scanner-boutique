@@ -1,19 +1,22 @@
 """Les quatre pages d'une visite : choix des adresses, sans navigateur.
 
 Une collection et une fiche produit sont prises dans les liens des pages déjà vues, le premier de chaque type dans l'ordre
-du document. Le panier s'ouvre par son adresse. Rien n'est jamais cliqué ni ajouté au panier.
+du document. Le panier s'ouvre par son adresse. L'ajout au panier (ajout.py) est une étape, sur la fiche produit, et non une page.
 """
 import re
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 ACCUEIL, COLLECTION, PRODUIT, PANIER = ROLES = ("accueil", "collection", "produit", "panier")  # ordre de la visite
-LIBELLES = {ACCUEIL: "accueil", COLLECTION: "collection", PRODUIT: "fiche produit", PANIER: "panier"}
+AJOUT = "ajout"
+ETAPES = (ACCUEIL, COLLECTION, PRODUIT, AJOUT, PANIER)  # ordre d'une visite avec ajout au panier
+LIBELLES = {ACCUEIL: "accueil", COLLECTION: "collection", PRODUIT: "fiche produit", AJOUT: "ajout au panier", PANIER: "panier"}
 
 # Préfixe de langue facultatif (/fr, /fr-ca). Un nom sans point : « /products/x.json » n'est pas une page.
 LANGUE = r"(?:/[a-z]{2}(?:-[a-z]{2,4})?)?"
 CHEMINS = {COLLECTION: re.compile(LANGUE + r"/collections/[^/.]+/?", re.I),
            PRODUIT: re.compile(LANGUE + r"(?:/collections/[^/.]+)?/products/[^/.]+/?", re.I)}
+PAIEMENT, HOTES_PAIEMENT = re.compile(LANGUE + r"/checkouts?(/.*)?", re.I), ("shop.app", "checkout.shopify.com")
 TOUTES_LES_COLLECTIONS, CHEMIN_PANIER = "/collections/all", "/cart"
 
 
@@ -30,6 +33,11 @@ def durees(observation, courte=None):
     return {ACCUEIL: observation, COLLECTION: courte, PRODUIT: observation, PANIER: courte}
 
 
+def duree_ajout(durees_):
+    """L'ajout au panier s'observe aussi longtemps que le panier."""
+    return durees_[PANIER]
+
+
 def hote(url):
     """Hôte en minuscules, sans « www. » ; vide si l'adresse n'est pas une adresse http(s)."""
     try:
@@ -38,6 +46,10 @@ def hote(url):
     except ValueError:
         return ""
     return nom.removeprefix("www.")
+
+
+def est_paiement(url):
+    return hote(url) in HOTES_PAIEMENT or bool(PAIEMENT.fullmatch(urlsplit(url).path))
 
 
 def premier_lien(liens, role, hotes):

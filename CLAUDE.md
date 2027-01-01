@@ -46,7 +46,7 @@ Deux parties : la section **Noyau** vient du kit factory et ne se modifie jamais
 
 ## Produit
 
-`scanner-boutique` : visite quatre pages d'une boutique (accueil, collection, fiche produit, panier vide) dans Chromium
+`scanner-boutique` : visite quatre pages d'une boutique (accueil, collection, fiche produit, panier) dans Chromium
 (Playwright) et relève ce qui part vers des tiers (requêtes et cookies) avant tout consentement, puis
 après un refus (« refuser, effacer, recharger »). Sortie texte ou JSON (`scan.json`), rapport `rapport-v1` commun avec l'analyseur de thème, visites enregistrées (`--enregistrer`) et
 rejouées hors ligne à l'identique (`--rejouer`). V3.1 : bandeaux connus et bandeau natif Shopify ; l'inventaire des
@@ -66,11 +66,12 @@ pixels Shopify vient en V3.2.
   une boutique factice de `tests/fixtures/boutiques/` ; une requête non prévue fait échouer le test.
 - Pas de contournement d'un anti-robot (ni faux agent utilisateur, ni captcha) ; une seule visite, sans nouvelle tentative ;
   après un refus, un rechargement de l'accueil, puis la collection, la fiche produit et le panier, chacune ouverte une fois.
-  Pour refuser, la page du bandeau est rouverte une fois ; rien n'y est relevé. Le seul clic est celui du refus.
+  Pour refuser, la page du bandeau est rouverte une fois ; rien n'y est relevé. Les seuls clics sont celui du refus et celui de l'ajout au panier
+  (un par phase, à la fin de la fiche, jamais retenté ; aucun avec `--sans-ajout`) ; jamais le paiement ni l'achat immédiat.
 - `--boutique-protegee` sert uniquement à la boutique de développement de l'utilisateur : ne jamais demander son
   mot de passe à un client.
 - On attend `domcontentloaded` (jamais `load`), puis une observation de 30 s (accueil, fiche) ou de 15 s
-  (collection, panier) ; document prêt en 45 s au plus.
+  (collection, ajout au panier, panier) ; document prêt en 45 s au plus.
 - Sortie déterministe : trouvailles triées, seule date = le champ `date` (`--date` pour les tests).
 
 ### Codes de sortie
