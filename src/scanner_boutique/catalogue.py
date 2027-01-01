@@ -152,6 +152,28 @@ LIBELLES_ACCEPTATION = frozenset({
     "allow all", "allow cookies", "allow all cookies",
 })
 
+# Acceptation dont le texte suffit : il parle de « tout » ou des cookies. « Accepter » seul peut viser l'âge ou des conditions.
+MOTS_ACCEPTATION_SURE = frozenset({"tout", "tous", "all", "cookies"})
+
+# Ce qui rouvre les réglages des cookies : identifiants documentés (sources dans le README), ou texte entier, normalisé.
+REGLAGES_IDS = frozenset({"ot-sdk-btn-floating"})  # le bouton est à l'intérieur
+REGLAGES_ANCRES = frozenset({"#reopenBanner"})
+LIBELLES_REGLAGES = frozenset({
+    "cookies", "gérer mes cookies", "gérer les cookies", "gérer vos cookies", "gérer mes préférences de cookies",
+    "gestion des cookies", "gestion de vos cookies", "module de gestion des cookies", "préférences de cookies",
+    "préférences cookies", "préférences des cookies", "préférences en matière de cookies", "préférences relatives aux cookies",
+    "mes préférences cookies", "mes préférences de cookies", "vos préférences de cookies", "paramètres des cookies",
+    "paramètres de cookies", "paramètres cookies", "paramètres relatifs aux cookies", "paramétrer les cookies",
+    "paramétrer mes cookies", "réglages des cookies", "réglages cookies", "personnaliser les cookies",
+    "modifier mes préférences de cookies", "modifier vos préférences de cookies", "modifier mes choix de cookies",
+    "modifier mon consentement", "modifier votre consentement", "gérer mon consentement", "gérer le consentement",
+    "préférences de confidentialité", "paramètres de confidentialité",
+    "cookie preferences", "cookies preferences", "cookie settings", "cookies settings", "manage cookies",
+    "manage my cookies", "manage cookie preferences", "manage cookie settings", "change cookie preferences",
+    "change cookie settings", "change your consent", "manage consent", "consent preferences", "privacy preferences",
+    "privacy settings",
+})
+
 # Un titre de page qui contient l'un de ces textes (casse ignorée) est une page de défi anti-robot.
 MARQUEURS_ANTIROBOT = ("just a moment", "attention required", "access denied", "verify you are human", "captcha")
 
@@ -201,6 +223,15 @@ def est_bouton_refus(id_, texte):
 
 def est_bouton_acceptation(id_, texte):
     return id_ in BOUTONS_ACCEPTATION or est_libelle_acceptation(texte)
+
+
+def est_acceptation_sure(id_, texte):
+    """Vrai si ce bouton d'acceptation parle des cookies à lui seul, sans rien savoir de ce qui l'entoure."""
+    return id_ in BOUTONS_ACCEPTATION or not MOTS_ACCEPTATION_SURE.isdisjoint(normaliser_libelle(texte).split())
+
+
+def est_libelle_reglages(texte):
+    return normaliser_libelle(texte) in LIBELLES_REGLAGES
 
 
 def cdn_pour_hote(hote):

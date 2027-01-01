@@ -47,8 +47,8 @@ Deux parties : la section **Noyau** vient du kit factory et ne se modifie jamais
 ## Produit
 
 `scanner-boutique` : visite quatre pages d'une boutique (accueil, collection, fiche produit, panier) dans Chromium
-(Playwright) et relève ce qui part vers des tiers (requêtes et cookies) avant tout consentement, puis
-après un refus (« refuser, effacer, recharger »). Sortie texte ou JSON (`scan.json`), rapport `rapport-v1` commun avec l'analyseur de thème, visites enregistrées (`--enregistrer`) et
+(Playwright) et relève ce qui part vers des tiers (requêtes et cookies) avant tout consentement, 
+après un refus (« refuser, effacer, recharger »), puis, dans un navigateur neuf, après une acceptation et après un changement d'avis. Sortie texte ou JSON (`scan.json`), rapport `rapport-v1` commun avec l'analyseur de thème, visites enregistrées (`--enregistrer`) et
 rejouées hors ligne à l'identique (`--rejouer`). V3.1 : bandeaux connus et bandeau natif Shopify ; l'inventaire des
 pixels Shopify vient en V3.2.
 
@@ -67,7 +67,9 @@ pixels Shopify vient en V3.2.
 - Pas de contournement d'un anti-robot (ni faux agent utilisateur, ni captcha) ; une seule visite, sans nouvelle tentative ;
   après un refus, un rechargement de l'accueil, puis la collection, la fiche produit et le panier, chacune ouverte une fois.
   Pour refuser, la page du bandeau est rouverte une fois ; rien n'y est relevé. Les seuls clics sont celui du refus et celui de l'ajout au panier
-  (un par phase, à la fin de la fiche, jamais retenté ; aucun avec `--sans-ajout`) ; jamais le paiement ni l'achat immédiat.
+  (un par phase, à la fin de la fiche, jamais retenté ; aucun avec `--sans-ajout`, ni après l'accord ou le retrait), celui de l'acceptation et
+  celui qui rouvre les réglages des cookies (aucun avec `--sans-acceptation`) ; jamais le paiement ni l'achat immédiat. Pour changer
+  d'avis, seulement ce qu'un visiteur voit, jamais une fonction cachée de la boutique.
 - `--boutique-protegee` sert uniquement à la boutique de développement de l'utilisateur : ne jamais demander son
   mot de passe à un client.
 - On attend `domcontentloaded` (jamais `load`), puis une observation de 30 s (accueil, fiche) ou de 15 s
@@ -77,7 +79,7 @@ pixels Shopify vient en V3.2.
 ### Codes de sortie
 
 - 0 : rien à signaler
-- 1 : au moins une trouvaille `tiers`
+- 1 : au moins une trouvaille `tiers` (celles d'après l'acceptation ne comptent pas)
 - 2 : analyse impossible ou incomplète (URL invalide, boutique injoignable, délai dépassé, accès refusé, boutique
   protégée, rapport inutilisable) ; il prime sur 1
 - Une page en échec, hors accueil, n'arrête pas la visite : constat « <page> non visitée : <raison> », sans code 1 ni 2

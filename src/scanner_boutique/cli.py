@@ -1,9 +1,9 @@
 """scanner-boutique <url> [--json] [--pays P] [--date D] [--rapport DOSSIER --client C --boutique B]
-                      [--boutique-protegee] [--enregistrer F.har | --rejouer F.har]
+                      [--sans-ajout] [--sans-acceptation] [--boutique-protegee] [--enregistrer F.har | --rejouer F.har]
 scanner-boutique video <donnees.json> <sortie.mp4> [--voix DOSSIER]    (voir video/commande.py)
 
 Visite la boutique dans Chromium (accueil, une collection, une fiche produit, ajout au panier, panier) et relève ce qui part vers
-des tiers avant tout consentement, puis après un refus.
+des tiers avant tout consentement, après un refus, après une acceptation, puis après un changement d'avis.
 Codes : 0 rien à signaler ; 1 au moins une trouvaille « tiers » ou un constat ; 2 analyse impossible ou incomplète
 (prime sur 1).
 Sortie : texte lisible par défaut, scan.json avec --json. UTF-8, fins de ligne LF, sur les octets des flux.
@@ -44,6 +44,8 @@ def parser():
     ap.add_argument("--page-produit", metavar="URL", help="fiche produit à visiter (défaut : premier lien trouvé)")
     ap.add_argument("--sans-ajout", action="store_true",
                     help="n'ajoute rien au panier : il est vu vide (sans effet avec --rejouer, la visite en décide)")
+    ap.add_argument("--sans-acceptation", action="store_true",
+                    help="s'arrête après le refus : ni « accepter » ni « changer d'avis » (sans effet avec --rejouer)")
     ap.add_argument("--attente-bandeau", type=float, default=ATTENTE_BANDEAU,
                     help="secondes de recherche du bandeau après l'observation (5)")
     ap.add_argument("--boutique-protegee", action="store_true",
@@ -142,14 +144,30 @@ def _lignes_phase(nom, phase):
     return lignes
 
 
+def _lignes_scenario(nom, phase):
+    """Lignes de « accepter » ou de « changer d'avis »."""
+    lignes = _lignes_phase(nom, phase)
+    if phase["statut"] != "fait":
+        return lignes
+    lignes += [f"[{nom}] {LIBELLES[p['role']]} : non vue, {p['raison']}" for p in phase["pages_non_vues"]]
+    if nom == "apres_acceptation":
+        return [*lignes, f"[{nom}] fait en {phase['clics']} clic(s), pour information : ces outils attendaient l'accord"]
+    lignes += [f"[{nom}] encore présent juste après le retrait, pour information : cookie {c['nom']} ({c['domaine']}) : "
+               f"{c['traceur']}" for c in phase["cookies_restants"]]
+    reposes = sum(1 for t in phase["trouvailles"] if t["categorie"] == "tiers")
+    return [*lignes, f"[{nom}] fait en {phase['clics']} clic(s) : {reposes} cookie(s) tiers reposé(s), "
+                     f"{len(phase['hotes_contactes'])} hôte(s) contacté(s) pour information"]
+
+
 def _ligne_page(page, comptes):
     """Une ligne par page : statut, puis traceurs reconnus et tiers à identifier dans chaque phase observée."""
     texte = {"sans_objet": "sans objet", "echec": "échec"}.get(page["statut"], page["statut"])
     texte += f", {page['raison']}" if "raison" in page else ""
     if "rempli" in page and page["statut"] == "fait":
         texte += ", rempli" if page["rempli"]["avant_consentement"] else ", vide"
-    for nom, phase in (("avant consentement", "avant_consentement"), ("après refus", "apres_refus")):
-        if (compte := comptes[phase]) is not None:
+    for nom, phase in (("avant consentement", "avant_consentement"), ("après refus", "apres_refus"),
+                       ("après acceptation", "apres_acceptation"), ("après retrait", "apres_retrait")):
+        if (compte := comptes.get(phase)) is not None:
             texte += f", {nom} : {compte['traceurs_reconnus']} traceur(s) et {compte['tiers_a_identifier']} tiers à identifier"
     return f"[page] {LIBELLES[page['role']]} {page['adresse'] or 'sans adresse'} : {texte}"
 
@@ -165,6 +183,9 @@ def rendre_texte(scan):
         reposes = sum(1 for t in apres["trouvailles"] if t["categorie"] == "tiers")
         lignes.append(f"[apres_refus] fait : {reposes} cookie(s) tiers reposé(s), "
                       f"{len(apres['hotes_contactes'])} hôte(s) contacté(s) pour information")
+    for nom in classement.SCENARIOS.values():
+        if nom in scan["phases"]:
+            lignes += _lignes_scenario(nom, scan["phases"][nom])
     lignes += [_ligne_page(page, scan["resume"]["par_page"][page["role"]]) for page in scan["pages_visitees"]]
     compte = scan["resume"]["avant_consentement"]
     cmp_ = len({t["traceur"] for t in avant["trouvailles"] if t["categorie"] == "cmp"})
@@ -236,6 +257,7 @@ def main(argv=None, preparer_contexte=None):
                                            pays=args.pays, attente_bandeau=args.attente_bandeau,
                                            enregistrer=args.enregistrer, rejouer=visite,
                                            mot_de_passe=mot_de_passe, imposees=imposees, ajouter=not args.sans_ajout,
+                                           accepter=not args.sans_acceptation,
                                            observation_courte=args.observation_courte, avertir=_avertir,
                                            diagnostic=_diagnostic if args.diagnostic_rejeu else None)
     except navigateur.ErreurAcces as e:

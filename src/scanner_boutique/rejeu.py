@@ -67,6 +67,12 @@ def brouillon(chemin):
     return chemin.with_name(chemin.name + ".partiel")
 
 
+def brouillon_suite(chemin):
+    """HAR brut du navigateur neuf de « accepter » et « changer d'avis »."""
+    chemin = Path(chemin)
+    return chemin.with_name(chemin.name + ".suite.partiel")
+
+
 def publier(brut, chemin):
     try:
         os.replace(brut, chemin)
@@ -110,16 +116,19 @@ def _alleger(har):
         contenu.pop("encoding", None)
 
 
-def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=None, ajout=False):
+def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=None, ajout=False, acceptation=False, suite=None):
     """Ajoute au HAR écrit par Playwright l'URL saisie et l'instant du rechargement (datetime UTC, ou None), puis l'allège.
 
     `ouvertures` : (moment, rôle, instant) de chaque page ouverte ; `choix` : adresse retenue par rôle (Choix ou None).
-    `ajout` : la visite comprend l'ajout au panier. `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. En cas d'échec,
+    `ajout` : la visite comprend l'ajout au panier ; `acceptation` : elle comprend « accepter » et « changer d'avis ». `suite` : HAR
+    brut du navigateur neuf de ces deux scénarios, ou None ; il est réuni au premier, puis supprimé. `cookies_acces` : cookies qui ont ouvert une boutique protégée ; ils sont notés et masqués partout. En cas d'échec,
     le fichier est supprimé.
     """
     chemin = Path(chemin)
     try:
         har = json.loads(chemin.read_bytes().decode("utf-8"))
+        if suite is not None:
+            har["log"]["entries"] += json.loads(Path(suite).read_bytes().decode("utf-8"))["log"]["entries"]
         har["log"][CLE] = {"url": url, "rechargement": rechargement.isoformat() if rechargement else None}
         if ouvertures:
             har["log"][CLE]["ouvertures"] = [{"moment": m, "role": r, "instant": i.isoformat()} for m, r, i in ouvertures]
@@ -127,6 +136,8 @@ def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=
                                         for role, c in (choix or {}).items()}
         if ajout:
             har["log"][CLE]["ajout"] = True
+        if acceptation:
+            har["log"][CLE]["acceptation"] = True
         if cookies_acces:
             _masquer(har)
             har["log"][CLE]["cookies_acces"] = [
@@ -137,6 +148,9 @@ def completer(chemin, url, rechargement, cookies_acces=(), ouvertures=(), choix=
     except (OSError, ValueError, KeyError, TypeError) as e:
         chemin.unlink(missing_ok=True)
         raise ErreurHar(f"enregistrement impossible : {e}") from None
+    finally:
+        if suite is not None:  # jamais masqué : il ne doit pas rester
+            Path(suite).unlink(missing_ok=True)
 
 
 # ---------- lecture ----------
@@ -264,7 +278,7 @@ def lire(chemin):
         raise ErreurHar(f"HAR invalide : {chemin} n'est pas une visite enregistrée") from None
     if not entrees or not isinstance(url, str):
         raise ErreurHar(f"HAR invalide : {chemin} ne contient aucune requête")
-    return Rejeu(url, entrees, rechargement, cookies_acces, ouvertures, choix, infos.get("ajout") is True)
+    return Rejeu(url, entrees, rechargement, cookies_acces, ouvertures, choix, infos.get("ajout") is True, infos.get("acceptation") is True)
 
 
 # ---------- rejeu ----------
@@ -290,8 +304,10 @@ class Rejeu:
     """Réponses rangées par phase : une par page ouverte, ou deux (avant et après le rechargement) si le HAR ne date pas
     ses ouvertures."""
 
-    def __init__(self, url, entrees, rechargement=None, cookies_acces=(), ouvertures=(), choix=None, ajout=False):
+    def __init__(self, url, entrees, rechargement=None, cookies_acces=(), ouvertures=(), choix=None, ajout=False,
+                 acceptation=False):
         self.ajout = ajout  # faux pour une visite d'avant la V3.1f : elle se rejoue sans ajout
+        self.acceptation = acceptation  # de même pour une visite d'avant la V3.1g
         self.url, self.cookies_acces, self.choix = url, cookies_acces, choix or {}
         limites = [instant for _, instant in ouvertures] or ([rechargement] if rechargement else [])
         self._limites = limites
